@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "openai>=1.50", "ruff>=0.6"]
+dev = ["pytest>=8", "openai>=1.50", "anthropic>=0.40", "ruff>=0.6"]
 
 [project.urls]
 Homepage = "https://github.com/builditwithgk/llm-relay-kit"

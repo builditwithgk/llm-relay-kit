@@ -2,7 +2,7 @@
 
 Keep coding when your free quota runs out. Point your coding agent at llm-relay-kit and it switches between your free models automatically: when one hits its limit or fails, the next one answers. It runs on your machine, as one process with one SQLite file.
 
-> **Work in progress.** Automatic setup, switching, free-quota tracking, tool calls and receipts are built. Cline and Kilo Code have both been tried end to end against OpenRouter's free models. Claude Code support, the dashboard and masking are not built yet. It is not on PyPI yet.
+> **Work in progress.** Automatic setup, switching, free-quota tracking, tool calls, receipts and an Anthropic-compatible endpoint for Claude Code are built. Cline and Kilo Code have both been tried end to end against OpenRouter's free models. Claude Code's client has been tried against the built-in demo provider, not yet against real free models. The dashboard and masking are not built yet. It is not on PyPI yet.
 
 ## Try the switching without an API key
 
@@ -83,6 +83,27 @@ What it does for an agent:
 - **Keeps a task on one model.** After a switch, the task stays with the new model for as long as it keeps answering (`sticky_minutes`, default 30).
 
 A single task can take dozens of requests, so a free daily quota can be gone in one or two tasks. Free models are also weaker than paid ones, and some free tiers use your prompts for training. Don't send private code through them.
+
+### Claude Code
+
+llm-relay-kit also speaks Anthropic's Messages API (`/v1/messages`), which is what Claude Code uses. Start the gateway as above, then set these in the terminal you start Claude Code from (PowerShell shown; `llm-relay-kit setup` prints both shells):
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:4141"
+$env:ANTHROPIC_AUTH_TOKEN = "unused"
+$env:ANTHROPIC_MODEL = "coding"
+$env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0"        # keeps Claude Code's tracking block out of the prompt
+$env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000"   # tells Claude Code the real size of the models' memory
+claude
+```
+
+Switching, quota tracking and receipts work the same as for Cline. Things to know:
+
+- **Free models are much weaker than Claude.** Claude Code will run, but expect it to feel different from Claude Code on Sonnet or Opus. It sends long prompts and relies on tool calls, so some free models will struggle.
+- **It uses quota quickly.** Every turn carries the whole conversation, plus tool definitions. Providers with small free limits (Groq's token limit, for example) are skipped automatically when a request is too big for them.
+- **A conversation that is too long for every model** is reported in the words Claude Code recognises, so it shortens the conversation and tries again.
+- **Left out on purpose:** thinking settings, prompt-caching markers, and tools that Anthropic runs for itself (such as web search). Tools Claude Code runs on your machine work as usual.
+- Any model name starting with `claude` is treated as `coding`, so Claude Code's background requests go to the same place even if you don't set every model variable.
 
 ### Changing the automatic choice
 

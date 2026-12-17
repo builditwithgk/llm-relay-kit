@@ -391,6 +391,8 @@ def test_setup_lists_providers_and_the_agent_settings(capsys, monkeypatch):
     assert "groq" in out and "ready" in out and "GROQ_API_KEY is set" in out
     assert "https://build.nvidia.com" in out
     assert "OpenAI Compatible" in out and "http://127.0.0.1:4141/v1" in out and "coding" in out
+    assert 'ANTHROPIC_BASE_URL = "http://127.0.0.1:4141"' in out
+    assert "ANTHROPIC_MODEL" in out and "CLAUDE_CODE_MAX_CONTEXT_TOKENS" in out
 
 
 def test_update_command_reports_either_way(capsys):

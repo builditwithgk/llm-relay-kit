@@ -291,7 +291,16 @@ In Cline or Kilo Code, open the settings and choose:
   Base URL       http://{host}:{port}/v1
   API key        anything, for example: unused
   Model ID       {alias}
-  (If it asks for a context window size: 128000)"""
+  (If it asks for a context window size: 128000)
+
+In Claude Code, set these in the terminal you start it from:
+  PowerShell                                     Mac/Linux
+  $env:ANTHROPIC_BASE_URL = "http://{host}:{port}"   export ANTHROPIC_BASE_URL=http://{host}:{port}
+  $env:ANTHROPIC_AUTH_TOKEN = "unused"           export ANTHROPIC_AUTH_TOKEN=unused
+  $env:ANTHROPIC_MODEL = "{alias}"                  export ANTHROPIC_MODEL={alias}
+  $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0"      export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+  $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000" export CLAUDE_CODE_MAX_CONTEXT_TOKENS=100000
+  Then start it with: claude"""
 
 
 def cmd_setup(args: argparse.Namespace) -> int:

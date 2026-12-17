@@ -100,6 +100,15 @@ class Ledger:
                 return False
         return True
 
+    def capacity(self, target: Target) -> int | None:
+        """The largest request the target can ever take, or None if no limit is known."""
+        limits = []
+        for scope in self._scopes(target):
+            if (largest := self._max_request.get(scope)) is not None:
+                limits.append(largest)
+            limits += [r.limit for r in self._rules.get(scope, []) if r.counts_tokens]
+        return min(limits) if limits else None
+
     def wait_seconds(self, target: Target, tokens: int = 0) -> int:
         """0 if the target has room now for a request of about this many tokens.
 

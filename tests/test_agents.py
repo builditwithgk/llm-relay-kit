@@ -5,6 +5,7 @@ The providers here are scripted stand-ins, so the tests can decide who fails and
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -50,6 +51,9 @@ class Script:
     ok_headers: dict[str, str] = field(default_factory=dict)
     models: list[dict[str, Any]] = field(default_factory=list)
     models_status: int = 200
+    text_stream: bool = False
+    cut_after_text: bool = False
+    chunk_delay: float = 0.0
     calls: list[dict[str, Any]] = field(default_factory=list)
     arguments: str = json.dumps(
         {"path": "calc.py", "content": "def add(a, b):\n    return a + b\n"}
@@ -113,7 +117,35 @@ class Script:
 
         return app
 
+    async def _text_events(self, body):
+        def event(delta, finish=None):
+            payload = {
+                "id": "x",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": body["model"],
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }
+            return f"data: {json.dumps(payload)}\n\n".encode()
+
+        yield event({"role": "assistant"})
+        for word in ("Hello", " from", f" {self.name}"):
+            if self.chunk_delay:
+                await asyncio.sleep(self.chunk_delay)
+            yield event({"content": word})
+        if self.cut_after_text:
+            return
+        yield event({}, finish="stop")
+        usage = {"choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 3}}
+        yield f"data: {json.dumps(usage)}\n\n".encode()
+        yield b"data: [DONE]\n\n"
+
     async def _events(self, body):
+        if self.text_stream:
+            async for chunk in self._text_events(body):
+                yield chunk
+            return
+
         def event(delta, finish=None):
             payload = {
                 "id": "x",

@@ -99,6 +99,8 @@ class Config(BaseModel):
     models: dict[str, list[Target]] = {}
     prices: dict[str, Price] = {}
     cooldown_seconds: float = Field(default=30, ge=0)
+    #: The most output a client may ask for. Agents ask for more than free models allow.
+    max_output_tokens: int = Field(default=16384, gt=0)
     #: How long a conversation stays on the model that is answering it. 0 turns this off.
     sticky_minutes: float = Field(default=30, ge=0)
     database: str = DEFAULT_DATABASE_NAME

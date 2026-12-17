@@ -17,16 +17,19 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, fake_provider
+from . import __version__, anthropic, fake_provider
+from .auto import ALIAS
 from .config import DEMO_BASE_URL, Config, Price, Provider, Target
 from .quota import Ledger
 from .receipts import Receipt, ReceiptWriter, open_database
-from .router import Answer, Attempt, Cooldowns, error_body, route
+from .router import Answer, Attempt, Cooldowns, Failure, error_body, is_context_overflow, route
 from .sessions import StickyModels, conversation_key, estimate_tokens
 
 CONNECT_TIMEOUT_SECONDS = 10
 DEMO_PATH = "/_demo/v1"
 DONE_MARKER = b"[DONE]"
+#: While a provider is quiet, a Messages stream still gets a ping this often.
+PING_SECONDS = 10
 
 
 def error_response(status: int, message: str, kind: str) -> JSONResponse:
@@ -292,5 +295,160 @@ def create_app(config: Config, port: int) -> FastAPI:
             headers,
             background=BackgroundTask(upstream.aclose),
         )
+
+    # ------------------------------------------------------------ Anthropic Messages API
+
+    def messages_error(status: int, message: str, headers: dict[str, str] | None = None):
+        return JSONResponse(anthropic.error_body(status, message), status, headers)
+
+    def messages_targets(model: str) -> list[Target] | None:
+        # Claude Code asks for Claude model names unless told otherwise. Those mean "use
+        # whatever is set up", so the user need not configure model names in their agent.
+        if model.lower().startswith("claude") and model not in config.models and config.models:
+            return list(
+                config.models[ALIAS if ALIAS in config.models else next(iter(config.models))]
+            )
+        return config.resolve(model)
+
+    def messages_failure(result: Failure, tokens: int, targets: list[Target]) -> Response:
+        status = result.status
+        message = anthropic.message_of(result.body) or "The provider returned an error."
+        if status == 413 or is_context_overflow(status, result.body):
+            # In the words Claude Code recognises, so it shortens the conversation and retries.
+            known = [c for t in targets if (c := app.state.ledger.capacity(t)) is not None]
+            limit = max(known) if known else max(tokens - 1, 1)
+            message, status = f"prompt is too long: {tokens} tokens > {limit} maximum", 400
+        headers = {k: v for k, v in result.headers.items() if k == "retry-after"}
+        return messages_error(status, message, headers)
+
+    async def messages_body(request: Request) -> tuple[dict[str, Any] | None, Response | None]:
+        media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if media_type != "application/json":
+            return None, messages_error(415, "Send the request as application/json.")
+        try:
+            body = await request.json()
+        except ValueError:
+            return None, messages_error(400, "The request body is not valid JSON.")
+        if not isinstance(body, dict) or not isinstance(body.get("model"), str):
+            return None, messages_error(
+                400, "The request body must be a JSON object with a 'model'."
+            )
+        return body, None
+
+    async def relay_messages(answer: Answer, translator: anthropic.StreamTranslator, finish):
+        """Send the provider's answer on as Messages events, with pings while it is quiet."""
+        outcome = "client_disconnected"
+        problem: str | None = None
+        pending: asyncio.Future | None = None
+        try:
+            for event in translator.start() + translator.feed(answer.held):
+                yield event
+            chunks = answer.rest.__aiter__()
+            while True:
+                pending = asyncio.ensure_future(chunks.__anext__())
+                while not (await asyncio.wait({pending}, timeout=PING_SECONDS))[0]:
+                    yield anthropic.PING
+                try:
+                    chunk = pending.result()
+                except StopAsyncIteration:
+                    break
+                except httpx.TimeoutException:
+                    problem = "The provider stopped sending data before the response was finished."
+                    break
+                except httpx.HTTPError:
+                    problem = (
+                        "The connection to the provider broke before the response was finished."
+                    )
+                    break
+                for event in translator.feed(chunk):
+                    yield event
+            pending = None
+            if not problem and not translator.done:
+                problem = "The provider closed the stream before the response was finished."
+            outcome = "stream_interrupted" if problem else "ok"
+            for event in translator.error(502, problem) if problem else translator.finish():
+                yield event
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+            finish(outcome, translator.usage)
+            await asyncio.shield(answer.response.aclose())
+
+    @app.post("/v1/messages")
+    async def messages(request: Request) -> Response:
+        body, problem = await messages_body(request)
+        if problem is not None:
+            return problem
+        model: str = body["model"]
+        try:
+            converted = anthropic.to_openai(body, config.max_output_tokens)
+        except anthropic.InvalidRequest as exc:
+            return messages_error(400, str(exc))
+        stream = converted.get("stream") is True
+        request_id: str = request.state.request_id
+        started = time.perf_counter()
+
+        targets = messages_targets(model)
+        if targets is None:
+            record(request_id, model, stream, started, [], "failed", 404)
+            return messages_error(404, f"Unknown model {model!r}.")
+
+        tokens = estimate_tokens(converted)
+        conversation = conversation_key(converted)
+        result, attempts = await route(
+            targets,
+            app.state.clients,
+            cooldowns,
+            app.state.ledger,
+            converted,
+            stream,
+            tokens,
+            sticky.get(conversation),
+        )
+        if not isinstance(result, Answer):
+            record(request_id, model, stream, started, attempts, "failed", result.status)
+            return messages_failure(result, tokens, targets)
+
+        target, upstream = result.target, result.response
+        sticky.remember(conversation, target)
+        headers = {"x-relay-served-by": str(target)}
+
+        if not stream:
+            try:
+                answer = json.loads(upstream.content)
+                payload = anthropic.from_openai(answer, model)
+            except (ValueError, AttributeError):
+                record(request_id, model, stream, started, attempts, "failed", 502, target)
+                return messages_error(502, "The provider's answer could not be read.")
+            record(
+                request_id, model, stream, started, attempts, "ok", 200, target,
+                _usage_of(upstream.content), tokens,
+            )  # fmt: skip
+            return JSONResponse(payload, 200, headers)
+
+        def finish(outcome: str, usage: dict[str, Any] | None) -> None:
+            record(
+                request_id, model, stream, started, attempts, outcome, 200, target, usage, tokens
+            )  # fmt: skip
+
+        translator = anthropic.StreamTranslator(model, tokens)
+        headers["cache-control"] = "no-cache"
+        return StreamingResponse(
+            relay_messages(result, translator, finish),
+            200,
+            headers,
+            media_type="text/event-stream",
+            background=BackgroundTask(upstream.aclose),
+        )
+
+    @app.post("/v1/messages/count_tokens")
+    async def count_tokens(request: Request) -> Response:
+        body, problem = await messages_body(request)
+        if problem is not None:
+            return problem
+        try:
+            return JSONResponse({"input_tokens": anthropic.count_tokens(body)})
+        except anthropic.InvalidRequest as exc:
+            return messages_error(400, str(exc))
 
     return app
