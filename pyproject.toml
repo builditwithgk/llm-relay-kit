@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "llm-relay-kit"
+dynamic = ["version"]
+description = "A self-hosted LLM gateway: one OpenAI-compatible endpoint, one process, one SQLite file."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "builditwithgk" }]
+keywords = ["llm", "gateway", "openai", "proxy", "self-hosted"]
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
+    "pydantic>=2.7",
+    "pyyaml>=6",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "openai>=1.50", "ruff>=0.6"]
+
+[project.urls]
+Homepage = "https://github.com/builditwithgk/llm-relay-kit"
+Issues = "https://github.com/builditwithgk/llm-relay-kit/issues"
+
+[project.scripts]
+llm-relay-kit = "llm_relay_kit.cli:main"
+
+[tool.hatch.version]
+path = "src/llm_relay_kit/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llm_relay_kit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
