@@ -72,7 +72,7 @@ svg text { fill: var(--ink-2); font-size: 11px; }
 .provider .name { font-weight: 650; text-transform: capitalize; }
 input[type="password"], input[type="number"] { font: inherit; color: var(--ink); background: var(--page);
   border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; min-width: 0; flex: 1; }
-input[type="number"] { flex: 0 0 90px; }
+input[type="number"] { flex: 0 0 150px; }
 .msg { min-height: 1.4em; }
 .msg.err { color: var(--bad); } .msg.good { color: var(--good-ink); }
 code, pre { font: 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; }
@@ -111,7 +111,7 @@ footer { color: var(--ink-2); margin-top: 24px; font-size: 12px; }
       <div class="card"><h2>What went wrong</h2><div id="problems"></div></div>
     </div>
     <div class="card full"><h2>Recent requests</h2><div id="recent"></div></div>
-    <div class="card full"><h2>What this would have cost (estimate)</h2><div id="saving"></div></div>
+    <div class="card full"><h2>Cost estimate: what you would have paid</h2><div id="saving"></div></div>
   </section>
 
   <section id="setup" hidden>
@@ -338,21 +338,26 @@ function renderRecent(d) {
 
 function renderSaving(d) {
   const read = (key) => Number(localStorage.getItem(key) || "");
-  const out = h("p", { class: "msg", style: "margin:8px 0 0" });
+  const out = h("p", { class: "msg", style: "margin:10px 0 0" });
   const fill = () => {
     const pin = read("llmrk.in"), pout = read("llmrk.out");
-    const cost = (d.totals.input_tokens * pin + d.totals.output_tokens * pout) / 1e6;
+    const { input_tokens: tin, output_tokens: tout } = d.totals;
+    const cost = (tin * pin + tout * pout) / 1e6;
     out.textContent = pin || pout
-      ? `About $${cost.toFixed(2)} for the ${num(d.totals.input_tokens + d.totals.output_tokens)} tokens handled in this period. `
-        + "An estimate: it counts every token the gateway handled at the prices you typed."
-      : "Type the price per million tokens of the paid model you would otherwise use. It stays in this browser.";
+      ? `Estimated cost: about $${cost.toFixed(2)} for the ${num(tin)} input and ${num(tout)} output tokens in this period. `
+        + "It is only an estimate, based on the prices you typed."
+      : "Type the two prices above to see the estimate.";
   };
-  const field = (key, label) => h("label", { class: "row" }, label,
-    h("input", { type: "number", min: "0", step: "any", value: localStorage.getItem(key) || "", "aria-label": label,
+  const field = (key, label) => h("label", { style: "display:grid;gap:4px" }, h("span", null, label),
+    h("input", { type: "number", min: "0", step: "any", placeholder: "e.g. 1.50", value: localStorage.getItem(key) || "",
       oninput: (e) => { localStorage.setItem(key, e.target.value); fill(); } }));
   fill();
-  $("#saving").replaceChildren(h("div", { class: "row" }, field("llmrk.in", "$ per million tokens in"),
-    field("llmrk.out", "$ per million tokens out")), out);
+  $("#saving").replaceChildren(
+    h("p", { class: "sub", style: "margin-top:0" },
+      "If you used a paid model instead of the free ones, what would these requests have cost? Type what that model charges, in dollars, per 1 million tokens. You will find both prices on the provider's pricing page. They stay in this browser only."),
+    h("p", { class: "sub" }, "Input tokens are what you send to the model: your prompts, files and tool results. Output tokens are what the model writes back."),
+    h("div", { class: "row" }, field("llmrk.in", "Input tokens cost ($ per 1 million)"),
+      field("llmrk.out", "Output tokens cost ($ per 1 million)")), out);
 }
 
 // ------------------------------------------------------------------ setup page
