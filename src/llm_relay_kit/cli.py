@@ -260,6 +260,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
+    # Show the startup lines at once even when output goes to a file or a container log.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     _print_startup(config, port)
     engine = open_database(config.database)
     try:
