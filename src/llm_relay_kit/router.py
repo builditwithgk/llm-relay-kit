@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -89,6 +90,15 @@ class Cooldowns:
 
     def active(self, target: Target) -> bool:
         return self._until.get(target, 0) > self._clock()
+
+    def remaining(self, target: Target) -> int:
+        """Whole seconds left before the target is tried again, or 0."""
+        return max(math.ceil(self._until.get(target, 0) - self._clock()), 0)
+
+    def reset(self) -> None:
+        """Forget every rest, for when the providers or their keys have changed."""
+        self._until.clear()
+        self._failures.clear()
 
 
 def error_body(message: str, kind: str) -> dict[str, Any]:

@@ -7,7 +7,7 @@ import json
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, anthropic, fake_provider
+from . import __version__, anthropic, dashboard, fake_provider
 from .auto import ALIAS
 from .config import DEMO_BASE_URL, Config, Price, Provider, Target
 from .quota import Ledger
@@ -30,6 +30,12 @@ DEMO_PATH = "/_demo/v1"
 DONE_MARKER = b"[DONE]"
 #: While a provider is quiet, a Messages stream still gets a ping this often.
 PING_SECONDS = 10
+#: After a reload, requests already streaming keep their old connections for this long.
+RETIRE_SECONDS = 600
+NO_PROVIDERS = (
+    "No provider is set up yet. Open http://127.0.0.1:{port}/dashboard and paste a free API "
+    "key, or set one in your environment (see: llm-relay-kit setup)."
+)
 
 
 def error_response(status: int, message: str, kind: str) -> JSONResponse:
@@ -88,24 +94,30 @@ def _client_for(provider: Provider, port: int) -> httpx.AsyncClient:
     )
 
 
-def create_app(config: Config, port: int) -> FastAPI:
+def create_app(config: Config, port: int, reload: Callable[[], Config] | None = None) -> FastAPI:
+    """The gateway. ``reload`` builds a fresh Config, so the dashboard can apply a new key."""
     cooldowns = Cooldowns(config.cooldown_seconds)
     sticky = StickyModels(config.sticky_minutes * 60)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine = open_database(config.database)
+        app.state.engine = engine
         app.state.ledger = Ledger(config, engine)
+        app.state.retired = []
         writer = ReceiptWriter(engine)
         app.state.writer = writer
         try:
             async with AsyncExitStack() as stack:
+                app.state.stack = stack
                 app.state.clients = {
                     name: await stack.enter_async_context(_client_for(provider, port))
                     for name, provider in config.providers.items()
                 }
                 yield
         finally:
+            for _, old in app.state.retired:
+                await old.aclose()
             writer.close()
 
     app = FastAPI(title="llm-relay-kit", version=__version__, lifespan=lifespan)
@@ -113,6 +125,41 @@ def create_app(config: Config, port: int) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     if any(p.base_url == DEMO_BASE_URL for p in config.providers.values()):
         app.include_router(fake_provider.router, prefix=DEMO_PATH)
+
+    async def apply_config(new: Config) -> None:
+        """Switch to a new set of providers while running."""
+        nonlocal config
+        stack = AsyncExitStack()
+        try:
+            clients = {
+                name: await stack.enter_async_context(_client_for(provider, port))
+                for name, provider in new.providers.items()
+            }
+        except BaseException:
+            await stack.aclose()
+            raise
+        app.state.ledger = Ledger(new, app.state.engine)
+        app.state.clients = clients
+        config = new
+        now = time.monotonic()
+        app.state.retired.append((now, app.state.stack))
+        app.state.stack = stack
+        keep = []
+        for since, old in app.state.retired:
+            if now - since > RETIRE_SECONDS:
+                await old.aclose()
+            else:
+                keep.append((since, old))
+        app.state.retired = keep
+
+    dashboard.add_routes(
+        app,
+        config=lambda: config,
+        cooldowns=cooldowns,
+        port=port,
+        reload=reload,
+        apply=apply_config,
+    )
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):
@@ -192,6 +239,8 @@ def create_app(config: Config, port: int) -> FastAPI:
 
     @app.get("/v1/models")
     async def models() -> Response:
+        if not config.providers:
+            return JSONResponse({"object": "list", "data": []})
         if config.models or len(config.providers) > 1:
             data = [
                 {"id": alias, "object": "model", "created": 0, "owned_by": "llm-relay-kit"}
@@ -223,6 +272,8 @@ def create_app(config: Config, port: int) -> FastAPI:
                 400, "The request body must be a JSON object with a 'model'.", "invalid_request"
             )
 
+        if not config.providers:
+            return error_response(503, NO_PROVIDERS.format(port=port), "no_providers")
         model: str = body["model"]
         stream = body.get("stream") is True
         request_id: str = request.state.request_id
@@ -379,6 +430,8 @@ def create_app(config: Config, port: int) -> FastAPI:
         body, problem = await messages_body(request)
         if problem is not None:
             return problem
+        if not config.providers:
+            return messages_error(503, NO_PROVIDERS.format(port=port))
         model: str = body["model"]
         try:
             converted = anthropic.to_openai(body, config.max_output_tokens)

@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm-relay-kit</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,.10); --wash: rgba(11,11,11,.05);
+  --series: #257de0; --good: #0aac23; --good-ink: #006c10; --warn: #fbb315; --bad: #dc3c3d;
+  --neutral: #c2c2c2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,.10); --wash: rgba(255,255,255,.06);
+    --series: #338ced; --good-ink: #53c556; --neutral: #474747;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; margin-bottom: 16px; }
+h1 { font-size: 20px; margin: 0; font-weight: 650; }
+h2 { font-size: 15px; margin: 0 0 10px; font-weight: 650; }
+.sub { color: var(--ink-2); }
+nav, .range { display: flex; gap: 4px; }
+.spacer { flex: 1; }
+button, .link-button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ring);
+  border-radius: 8px; padding: 6px 12px; cursor: pointer; text-decoration: none; display: inline-block; }
+button:hover, .link-button:hover { background: var(--wash); }
+button[aria-pressed="true"], button[aria-current="page"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 16px; }
+.grid { display: grid; gap: 12px; }
+.tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 12px; }
+.two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin-bottom: 12px; }
+.tile .label { color: var(--ink-2); font-size: 12px; }
+.tile .value { font-size: 26px; font-weight: 650; margin-top: 2px; }
+.tile .note { color: var(--ink-2); font-size: 12px; }
+.full { margin-bottom: 12px; }
+.chip { display: inline-flex; gap: 4px; align-items: center; border-radius: 999px; padding: 1px 9px;
+  font-size: 12px; border: 1px solid var(--ring); background: var(--wash); white-space: nowrap; }
+.chip.ok { border-color: var(--good); } .chip.bad { border-color: var(--bad); }
+.chip.warn { border-color: var(--warn); } .chip.skip { border-style: dashed; color: var(--ink-2); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.meter { height: 8px; border-radius: 4px; background: var(--grid); overflow: hidden; flex: 1; min-width: 80px; }
+.meter > span { display: block; height: 100%; border-radius: 4px; background: var(--series); }
+.meter > span.warn { background: var(--warn); } .meter > span.bad { background: var(--bad); }
+.quota { display: grid; grid-template-columns: minmax(120px, 190px) 1fr auto; gap: 6px 12px; align-items: center; }
+.quota .name { overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; color: var(--ink-2); font-weight: 500; font-size: 12px; }
+th, td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr:last-child td { border-bottom: 0; }
+.wrap { overflow-wrap: anywhere; }
+.bars .line { display: grid; grid-template-columns: minmax(120px, 40%) 1fr auto; gap: 4px 10px; align-items: center; margin: 6px 0; }
+.empty { color: var(--ink-2); padding: 12px 0; }
+svg text { fill: var(--ink-2); font-size: 11px; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 6px 9px;
+  border-radius: 6px; font-size: 12px; display: none; z-index: 10; max-width: 260px; }
+.legend { display: flex; gap: 14px; margin: 0 0 6px; color: var(--ink-2); font-size: 12px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.provider { display: grid; gap: 8px; }
+.provider .head { display: flex; gap: 8px 12px; align-items: baseline; flex-wrap: wrap; }
+.provider .name { font-weight: 650; text-transform: capitalize; }
+input[type="password"], input[type="number"] { font: inherit; color: var(--ink); background: var(--page);
+  border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; min-width: 0; flex: 1; }
+input[type="number"] { flex: 0 0 90px; }
+.msg { min-height: 1.4em; }
+.msg.err { color: var(--bad); } .msg.good { color: var(--good-ink); }
+code, pre { font: 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; }
+pre { background: var(--page); border: 1px solid var(--ring); border-radius: 8px; padding: 10px; overflow-x: auto; margin: 6px 0; }
+.kv { display: grid; grid-template-columns: max-content 1fr auto; gap: 6px 12px; align-items: center; }
+footer { color: var(--ink-2); margin-top: 24px; font-size: 12px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>llm-relay-kit</h1>
+    <nav aria-label="Pages">
+      <button type="button" data-view="usage" aria-current="page">Usage</button>
+      <button type="button" data-view="setup">Setup</button>
+    </nav>
+    <span class="spacer"></span>
+    <div class="range" role="group" aria-label="Time range" id="range"></div>
+    <span class="sub" id="status" role="status"></span>
+  </header>
+
+  <section id="usage">
+    <div class="grid tiles" id="tiles"></div>
+    <div class="grid two">
+      <div class="card"><h2>Answering now</h2><div id="now"></div></div>
+      <div class="card"><h2>Free quota left</h2><div id="quota"></div></div>
+    </div>
+    <div class="card full">
+      <div class="row"><h2 style="margin:0">Requests over time</h2><span class="spacer"></span>
+        <button type="button" id="toggle-table" aria-pressed="false">Show as table</button></div>
+      <div id="chart"></div>
+    </div>
+    <div class="grid two">
+      <div class="card"><h2>Who answered</h2><div id="models" class="bars"></div></div>
+      <div class="card"><h2>What went wrong</h2><div id="problems"></div></div>
+    </div>
+    <div class="card full"><h2>Recent requests</h2><div id="recent"></div></div>
+    <div class="card full"><h2>What this would have cost (estimate)</h2><div id="saving"></div></div>
+  </section>
+
+  <section id="setup" hidden>
+    <div class="card full">
+      <h2>API keys</h2>
+      <p class="sub" style="margin-top:0">Paste a free key for any provider. It is saved on this computer only, in
+        <code>.llm-relay-kit/keys.json</code> in your user folder, and sent to nobody but that provider.
+        A key set in your environment takes priority and can't be changed here. Some free tiers use your
+        prompts for training, so don't send private data through them.</p>
+      <div class="row"><button type="button" id="refresh">Look for models again</button>
+        <span class="msg" id="refresh-msg" role="status"></span></div>
+    </div>
+    <div class="grid two" id="providers"></div>
+    <div class="card full"><h2>Connect your coding agent</h2><div id="agents"></div></div>
+  </section>
+
+  <footer>Everything on this page is read from this computer. Nothing is sent anywhere.</footer>
+</main>
+<div id="tip" role="tooltip"></div>
+
+<script>
+"use strict";
+const $ = (selector) => document.querySelector(selector);
+const state = { hours: 24, data: null, view: "usage", table: false, timer: null };
+const RANGES = [[1, "1 h"], [6, "6 h"], [24, "24 h"], [168, "7 d"]];
+
+// Everything shown is built with textContent, never as HTML: model names come from providers.
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    if (key === "class") el.className = value;
+    else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+function svg(tag, props, ...kids) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(props || {})) el.setAttribute(key, value);
+  for (const kid of kids.flat()) if (kid != null) el.append(kid);
+  return el;
+}
+const nf = new Intl.NumberFormat();
+const num = (n) => (n == null ? "–" : nf.format(n));
+const secs = (ms) => (ms == null ? "–" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+function span(seconds) {
+  if (seconds < 90) return `${Math.max(Math.round(seconds), 1)} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${Math.round(seconds / 3600)} h`;
+}
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  return s < 5 ? "just now" : `${span(s)} ago`;
+}
+const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+const OUTCOMES = {
+  ok: ["ok", "✓", "answered"],
+  skipped_too_large: ["skip", "–", "skipped: too big for its limit"],
+  skipped_quota: ["skip", "–", "skipped: free quota used"],
+  skipped_cooldown: ["skip", "–", "skipped: resting after a failure"],
+};
+function outcome(code) {
+  if (OUTCOMES[code]) return OUTCOMES[code];
+  const m = /^http_(\d+)$/.exec(code);
+  if (m) {
+    const n = Number(m[1]);
+    const why = n === 429 ? "busy or limit reached" : n === 401 || n === 403 ? "key refused"
+      : n === 404 ? "model gone" : n >= 500 ? "provider error" : "refused";
+    return ["bad", "✕", `${why} (${n})`];
+  }
+  return ["bad", "✕", code.replaceAll("_", " ")];
+}
+function chip(code, text) {
+  const [kind, mark, label] = outcome(code);
+  return h("span", { class: `chip ${kind}` }, mark, " ", text ? `${text} · ${label}` : label);
+}
+
+function tile(label, value, note) {
+  return h("div", { class: "card tile" }, h("div", { class: "label" }, label),
+    h("div", { class: "value" }, value), note ? h("div", { class: "note" }, note) : null);
+}
+function empty(text) { return h("div", { class: "empty" }, text); }
+
+function renderTiles(d) {
+  const t = d.totals;
+  const rate = t.success_rate == null ? "–" : `${Math.round(t.success_rate * 100)}%`;
+  $("#tiles").replaceChildren(
+    tile("Requests", num(t.requests), `${num(t.ok)} answered, ${num(t.failed)} failed`),
+    tile("Answered", rate, "of requests that finished"),
+    tile("Used a fallback", num(t.switched), "the first choice failed or was resting"),
+    tile("Skipped as too big", num(t.skipped_too_large), "a model's limit was too small"),
+    tile("Tokens", num(t.input_tokens + t.output_tokens), `${num(t.input_tokens)} in, ${num(t.output_tokens)} out`),
+    tile("Typical answer time", secs(t.average_ms), "for answered requests"));
+}
+
+function renderNow(d) {
+  const box = $("#now");
+  const last = d.recent.find((r) => r.served_by);
+  const parts = [];
+  if (!Object.keys(d.models).length) {
+    parts.push(empty("No models yet. Add an API key on the Setup page."));
+  } else {
+    parts.push(last
+      ? h("p", { style: "margin:0 0 10px" }, h("strong", { class: "wrap" }, last.served_by), " ",
+          h("span", { class: "sub" }, `answered ${ago(last.at)}`))
+      : h("p", { class: "sub", style: "margin:0 0 10px" }, "No requests yet."));
+    for (const [alias, targets] of Object.entries(d.models)) {
+      parts.push(h("div", { class: "sub", style: "margin:8px 0 4px" }, `Order tried for “${alias}”`));
+      targets.forEach((t, i) => {
+        const [kind, mark, text] = t.state === "ready" ? ["ok", "✓", "ready"]
+          : t.state === "resting" ? ["warn", "…", `resting, back in ${span(t.seconds)}`]
+          : ["warn", "…", `quota used, back in ${span(t.seconds)}`];
+        parts.push(h("div", { class: "row", style: "margin:3px 0" }, `${i + 1}.`,
+          h("span", { class: "wrap" }, t.target), h("span", { class: `chip ${kind}` }, mark, " ", text)));
+      });
+    }
+  }
+  box.replaceChildren(...parts);
+}
+
+function renderQuota(d) {
+  if (!d.quota.length) { $("#quota").replaceChildren(empty("No limits are set.")); return; }
+  const grid = h("div", { class: "quota" });
+  for (const q of d.quota) {
+    const used = q.limit ? q.used / q.limit : 1;
+    grid.append(h("div", { class: "name" }, `${q.scope} · ${q.name}`),
+      h("div", { class: "meter", role: "img", "aria-label": `${Math.round(used * 100)}% used` },
+        h("span", { class: used >= 0.95 ? "bad" : used >= 0.8 ? "warn" : "", style: `width:${Math.min(used, 1) * 100}%` })),
+      h("div", { class: "sub" }, `${num(q.left)} left`));
+  }
+  $("#quota").replaceChildren(grid);
+}
+
+function tip(event, text) {
+  const el = $("#tip");
+  if (!text) { el.style.display = "none"; return; }
+  el.textContent = text;
+  el.style.display = "block";
+  el.style.left = `${Math.min(event.clientX + 12, innerWidth - 280)}px`;
+  el.style.top = `${event.clientY + 14}px`;
+}
+
+function renderChart(d) {
+  const box = $("#chart");
+  const rows = d.series.map((s, i) => ({ ...s, at: Date.parse(d.since) + i * d.bucket_minutes * 60000 }));
+  if (!d.totals.requests) { box.replaceChildren(empty("No requests in this period yet.")); return; }
+  const when = (ms) => new Date(ms).toLocaleString([], d.hours > 24
+    ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  if (state.table) {
+    const body = rows.filter((r) => r.ok || r.failed).map((r) => h("tr", null,
+      h("td", null, when(r.at)), h("td", { class: "num" }, num(r.ok)), h("td", { class: "num" }, num(r.failed)),
+      h("td", { class: "num" }, num(r.tokens))));
+    box.replaceChildren(h("table", null, h("thead", null, h("tr", null, h("th", null, "From"),
+      h("th", { class: "num" }, "Answered"), h("th", { class: "num" }, "Failed"), h("th", { class: "num" }, "Tokens"))),
+      h("tbody", null, body)));
+    return;
+  }
+  const W = 800, H = 210, L = 34, B = 22, T = 8;
+  const max = Math.max(1, ...rows.map((r) => r.ok + r.failed));
+  const top = max <= 4 ? max : Math.ceil(max / 4) * 4;
+  const slot = (W - L) / rows.length, bar = Math.max(slot - 3, 1);
+  const y = (v) => T + (H - T - B) * (1 - v / top);
+  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img",
+    "aria-label": `Requests over the last ${d.hours} hours` });
+  for (const v of new Set([0, Math.round(top / 2), top])) {
+    g.append(svg("line", { x1: L, x2: W, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)" }),
+      svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, String(v)));
+  }
+  rows.forEach((r, i) => {
+    const x = L + i * slot + 1.5;
+    const okH = (H - T - B) * (r.ok / top), badH = (H - T - B) * (r.failed / top);
+    if (r.ok) g.append(svg("rect", { x, y: y(0) - okH, width: bar, height: okH, rx: 2, fill: "var(--good)" }));
+    if (r.failed) g.append(svg("rect", { x, y: y(0) - okH - badH - (r.ok ? 2 : 0), width: bar, height: badH, rx: 2, fill: "var(--bad)" }));
+    const hit = svg("rect", { x: L + i * slot, y: T, width: slot, height: H - T - B, fill: "transparent" });
+    const label = `${when(r.at)}: ${r.ok} answered, ${r.failed} failed, ${num(r.tokens)} tokens`;
+    hit.addEventListener("mousemove", (e) => tip(e, label));
+    hit.addEventListener("mouseleave", () => tip(null, ""));
+    g.append(hit);
+  });
+  const from = Date.parse(d.since), to = Date.parse(d.until);
+  [[L, "start", when(from)], [(L + W) / 2, "middle", when((from + to) / 2)], [W, "end", "now"]].forEach(
+    ([x, anchor, label]) => g.append(svg("text", { x, y: H - 5, "text-anchor": anchor }, label)));
+  box.replaceChildren(
+    h("div", { class: "legend" },
+      h("span", null, h("span", { class: "swatch", style: "background:var(--good)" }), "Answered"),
+      h("span", null, h("span", { class: "swatch", style: "background:var(--bad)" }), "Failed")), g);
+}
+
+function renderModels(d) {
+  const box = $("#models");
+  if (!d.by_model.length) { box.replaceChildren(empty("Nothing answered yet.")); return; }
+  const most = Math.max(...d.by_model.map((m) => m.requests));
+  box.replaceChildren(...d.by_model.map((m) => h("div", { class: "line" },
+    h("div", { class: "wrap" }, m.target),
+    h("div", { class: "meter", role: "img", "aria-label": `${m.requests} requests` },
+      h("span", { style: `width:${(m.requests / most) * 100}%` })),
+    h("div", { class: "sub" }, `${num(m.requests)} · ${num(m.input_tokens + m.output_tokens)} tokens · ${secs(m.average_ms)}`))));
+}
+
+function renderProblems(d) {
+  if (!d.problems.length) { $("#problems").replaceChildren(empty("Nothing went wrong in this period.")); return; }
+  $("#problems").replaceChildren(h("table", null,
+    h("thead", null, h("tr", null, h("th", null, "Model"), h("th", null, "What happened"), h("th", { class: "num" }, "Times"))),
+    h("tbody", null, d.problems.map((p) => h("tr", null, h("td", { class: "wrap" }, p.target),
+      h("td", null, chip(p.outcome)), h("td", { class: "num" }, num(p.count)))))));
+}
+
+function renderRecent(d) {
+  if (!d.recent.length) { $("#recent").replaceChildren(empty("No requests yet. Point your coding agent at the gateway.")); return; }
+  $("#recent").replaceChildren(h("table", null,
+    h("thead", null, h("tr", null, h("th", null, "Time"), h("th", null, "Asked for"), h("th", null, "Tried, in order"),
+      h("th", { class: "num" }, "Tokens in / out"), h("th", { class: "num" }, "Time"))),
+    h("tbody", null, d.recent.map((r) => h("tr", null,
+      h("td", { title: new Date(r.at).toLocaleString() }, clock(r.at)),
+      h("td", null, r.asked, r.stream ? " (stream)" : ""),
+      h("td", null, h("div", { class: "row" }, r.attempts.length
+        ? r.attempts.map((a) => chip(a.outcome, a.target)) : h("span", { class: "sub" }, "no model tried"))),
+      h("td", { class: "num" }, `${num(r.input)} / ${num(r.output)}`),
+      h("td", { class: "num" }, secs(r.ms)))))));
+}
+
+function renderSaving(d) {
+  const read = (key) => Number(localStorage.getItem(key) || "");
+  const out = h("p", { class: "msg", style: "margin:8px 0 0" });
+  const fill = () => {
+    const pin = read("llmrk.in"), pout = read("llmrk.out");
+    const cost = (d.totals.input_tokens * pin + d.totals.output_tokens * pout) / 1e6;
+    out.textContent = pin || pout
+      ? `About $${cost.toFixed(2)} for the ${num(d.totals.input_tokens + d.totals.output_tokens)} tokens handled in this period. `
+        + "An estimate: it counts every token the gateway handled at the prices you typed."
+      : "Type the price per million tokens of the paid model you would otherwise use. It stays in this browser.";
+  };
+  const field = (key, label) => h("label", { class: "row" }, label,
+    h("input", { type: "number", min: "0", step: "any", value: localStorage.getItem(key) || "", "aria-label": label,
+      oninput: (e) => { localStorage.setItem(key, e.target.value); fill(); } }));
+  fill();
+  $("#saving").replaceChildren(h("div", { class: "row" }, field("llmrk.in", "$ per million tokens in"),
+    field("llmrk.out", "$ per million tokens out")), out);
+}
+
+// ------------------------------------------------------------------ setup page
+
+async function post(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(body || {}) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `The gateway answered ${response.status}.`);
+  return data;
+}
+
+function providerCard(p, canEdit) {
+  const status = p.local ? ["", "Local", "used if it is running"]
+    : p.in_use ? ["ok", "✓", "Working"]
+    : p.key_source ? ["bad", "✕", "Not working"] : ["skip", "–", "No key"];
+  const msg = h("div", { class: "msg", role: "status" });
+  const input = h("input", { type: "password", autocomplete: "off", spellcheck: "false",
+    placeholder: "Paste your API key", "aria-label": `${p.name} API key` });
+  const save = h("button", { type: "button" }, p.key_source === "saved" ? "Replace key" : "Save key");
+  const remove = h("button", { type: "button" }, "Remove key");
+  const act = async (button, path, body, working) => {
+    msg.className = "msg"; msg.textContent = working;
+    for (const b of [save, remove]) b.disabled = true;
+    try {
+      const result = await post(path, body);
+      msg.className = `msg ${result.working ? "good" : "err"}`;
+      msg.textContent = result.message;
+      input.value = "";
+      await load(true);
+    } catch (error) {
+      msg.className = "msg err"; msg.textContent = error.message;
+      for (const b of [save, remove]) b.disabled = false;
+    }
+  };
+  save.addEventListener("click", () => input.value.trim()
+    && act(save, "/dashboard/keys", { provider: p.name, key: input.value }, "Saving and looking for models…"));
+  remove.addEventListener("click", () => act(remove, "/dashboard/keys/remove", { provider: p.name }, "Removing…"));
+  const source = p.key_source === "environment" ? `Using ${p.key_variable} from your environment ${p.key_hint || ""}`
+    : p.key_source === "saved" ? `Key saved here ${p.key_hint || ""}`
+    : p.key_source === "config file" ? "Set in your config file" : "";
+  return h("div", { class: "card provider" },
+    h("div", { class: "head" }, h("span", { class: "name" }, p.name),
+      h("span", { class: `chip ${status[0]}` }, status[1], " ", status[2]),
+      p.signup && p.signup.startsWith("https://") && !p.key_source
+        ? h("a", { href: p.signup, target: "_blank", rel: "noopener noreferrer" }, "Get a free key") : null),
+    p.models.length ? h("div", { class: "sub wrap" }, `Models: ${p.models.join(", ")}`) : null,
+    p.note ? h("div", { class: "sub" }, p.note) : null,
+    source ? h("div", { class: "sub" }, source) : null,
+    canEdit && p.editable && p.key_source !== "environment" && p.key_source !== "config file"
+      ? h("div", { class: "row" }, input, save, p.key_source === "saved" ? remove : null) : null,
+    msg);
+}
+
+function copyRow(label, value) {
+  const button = h("button", { type: "button" }, "Copy");
+  button.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(value); button.textContent = "Copied"; }
+    catch { button.textContent = "Select and copy"; }
+    setTimeout(() => (button.textContent = "Copy"), 1500);
+  });
+  return [h("span", { class: "sub" }, label), h("code", { class: "wrap" }, value), button];
+}
+
+function renderAgents(d) {
+  const alias = Object.keys(d.models)[0] || "coding";
+  const base = location.origin;
+  const settings = JSON.stringify({ env: {
+    ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: "unused", ANTHROPIC_MODEL: alias,
+    CLAUDE_CODE_ATTRIBUTION_HEADER: "0", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "100000" } }, null, 2);
+  $("#agents").replaceChildren(
+    h("p", { class: "sub", style: "margin-top:0" }, "Cline and Kilo Code: choose “OpenAI Compatible” and enter these. Any API key will do."),
+    h("div", { class: "kv" }, copyRow("Base URL", `${base}/v1`), copyRow("API key", "unused"), copyRow("Model ID", alias)),
+    h("p", { class: "sub" }, "Claude Code: save this as .claude/settings.local.json in the folder you work in, then run claude there."),
+    h("pre", null, settings), h("button", { type: "button", onclick: async (e) => {
+      try { await navigator.clipboard.writeText(settings); e.target.textContent = "Copied"; } catch { /* ignore */ }
+    } }, "Copy settings"));
+}
+
+function renderSetup(d) {
+  $("#providers").replaceChildren(...d.providers.map((p) => providerCard(p, d.can_edit)));
+  if (!d.can_edit) $("#refresh").disabled = true;
+  renderAgents(d);
+}
+
+// -------------------------------------------------------------------------- wiring
+
+function render(d) {
+  renderTiles(d); renderNow(d); renderQuota(d); renderChart(d);
+  renderModels(d); renderProblems(d); renderRecent(d);
+  if (!$("#saving").firstChild) renderSaving(d);
+  if (state.view === "setup") renderSetup(d);
+}
+
+async function load(force) {
+  if (!force && state.view !== "usage") return;
+  try {
+    const response = await fetch(`/dashboard/data?hours=${state.hours}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(String(response.status));
+    state.data = await response.json();
+    render(state.data);
+    $("#status").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  } catch {
+    $("#status").textContent = "Can't reach the gateway. Is it running?";
+  }
+}
+
+function show(view) {
+  state.view = view;
+  $("#usage").hidden = view !== "usage";
+  $("#setup").hidden = view !== "setup";
+  for (const b of document.querySelectorAll("[data-view]")) {
+    if (b.dataset.view === view) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
+  history.replaceState(null, "", view === "setup" ? "#setup" : "#");
+  load(true);
+}
+
+$("#range").replaceChildren(...RANGES.map(([hours, label]) => h("button", { type: "button", "aria-pressed": String(hours === state.hours),
+  onclick: (e) => {
+    state.hours = hours;
+    for (const b of $("#range").children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+    load(true);
+  } }, label)));
+for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => show(b.dataset.view));
+$("#toggle-table").addEventListener("click", (e) => {
+  state.table = !state.table;
+  e.currentTarget.setAttribute("aria-pressed", String(state.table));
+  e.currentTarget.textContent = state.table ? "Show as chart" : "Show as table";
+  if (state.data) renderChart(state.data);
+});
+$("#refresh").addEventListener("click", async () => {
+  const msg = $("#refresh-msg");
+  msg.className = "msg"; msg.textContent = "Asking each provider…";
+  try { await post("/dashboard/refresh"); msg.className = "msg good"; msg.textContent = "Done."; await load(true); }
+  catch (error) { msg.className = "msg err"; msg.textContent = error.message; }
+});
+
+show(location.hash === "#setup" ? "setup" : "usage");
+state.timer = setInterval(() => load(false), 3000);
+</script>
+</body>
+</html>

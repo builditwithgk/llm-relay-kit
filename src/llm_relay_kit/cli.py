@@ -11,7 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import __version__
+from . import __version__, settings
 from . import catalog as catalog_module
 from .app import create_app
 from .auto import ALIAS, add_catalog_providers, discover
@@ -162,9 +162,17 @@ def _wants_updates(path: Path, explicit: bool) -> bool:
         return False
 
 
-def _load(args: argparse.Namespace, env=None, *, discover_models: bool) -> Config:
-    """The config file, or, with no file, an automatic setup from the keys that are set."""
-    env = os.environ if env is None else env
+def _load(
+    args: argparse.Namespace, env=None, *, discover_models: bool, allow_empty: bool = False
+) -> Config:
+    """The config file, or, with no file, an automatic setup from the keys that are set.
+
+    With ``allow_empty``, having no key at all is fine: the gateway starts anyway, and the
+    dashboard is where the user adds one.
+    """
+    if env is None:
+        settings.apply()  # keys saved from the dashboard count as set
+        env = os.environ
     explicit = args.config is not None
     path = Path(args.config or DEFAULT_CONFIG_NAME)
     if discover_models and _wants_updates(path, explicit) and (version := catalog_module.refresh()):
@@ -173,14 +181,14 @@ def _load(args: argparse.Namespace, env=None, *, discover_models: bool) -> Confi
         config = Config(auto=True, database=str(catalog_module.home() / DEFAULT_DATABASE_NAME))
         known = catalog_module.load()
         add_catalog_providers(config, known, env)
-        if not config.providers:
+        if not config.providers and not allow_empty:
             raise _no_keys_error(known, env)
     else:
         config = load_config(path, env)
     if discover_models and config.auto_providers:
         Path(config.database).parent.mkdir(parents=True, exist_ok=True)
         asyncio.run(discover(config, catalog_module.load(), env))
-        if not config.providers:
+        if not config.providers and not allow_empty:
             if not config.notes:  # nothing was tried: no keys, and no local server
                 raise _no_keys_error(catalog_module.load(), env)
             reasons = "\n".join(config.notes)
@@ -202,6 +210,9 @@ def _print_startup(config: Config, port: int) -> None:
         for name, variables in config.skipped.items():
             print(f"Skipping {name}: {', '.join(variables)} is not set")
     print(f"llm-relay-kit {__version__}: OpenAI base URL is http://{HOST}:{port}/v1")
+    print(f"Dashboard (usage, and where you can add API keys): http://{HOST}:{port}/dashboard")
+    if not config.providers:
+        print("No API key is set yet. Open the dashboard and paste a free one to get started.")
     if config.auto and ALIAS in config.models:
         print(f'Order tried for the model "{ALIAS}":')
         for number, target in enumerate(config.models[ALIAS], 1):
@@ -211,7 +222,7 @@ def _print_startup(config: Config, port: int) -> None:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     try:
-        config = _load(args, discover_models=True)
+        config = _load(args, discover_models=True, allow_empty=True)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -224,7 +235,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if usage:
         print("Free quota used in the last 24 hours:")
         print(usage)
-    uvicorn.run(create_app(config, args.port), host=HOST, port=args.port, log_level="warning")
+
+    def reload() -> Config:
+        return _load(args, discover_models=True, allow_empty=True)
+
+    app = create_app(config, args.port, reload)
+    uvicorn.run(app, host=HOST, port=args.port, log_level="warning")
     return 0
 
 
@@ -304,6 +320,7 @@ In Claude Code, set these in the terminal you start it from:
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
+    settings.apply()  # keys saved from the dashboard count as set
     known = catalog_module.load()
     print("Providers (set the key of any one; more keys means more free quota):\n")
     print(_setup_text(known, os.environ))

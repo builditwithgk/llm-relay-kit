@@ -1,0 +1,282 @@
+"""The dashboard: usage numbers, and a place to add API keys.
+
+Everything here answers to this computer only (the gateway refuses other host names). The
+pages that change something also refuse requests that do not come from the dashboard
+itself, so a web page you happen to visit cannot change your keys.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from importlib import resources
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from sqlalchemy import Engine
+
+from . import catalog, settings, stats
+from .config import Config, Target
+from .router import Cooldowns
+
+log = logging.getLogger("llm_relay_kit")
+
+NO_STORE = {"cache-control": "no-store"}
+#: The page loads nothing from anywhere else, and may talk only to the gateway itself.
+PAGE_HEADERS = {
+    **NO_STORE,
+    "content-security-policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'"
+    ),
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+}
+
+
+def _json(data: Any, status: int = 200) -> JSONResponse:
+    return JSONResponse(data, status, NO_STORE)
+
+
+def _problem(status: int, message: str) -> JSONResponse:
+    return _json({"error": message}, status)
+
+
+def add_routes(
+    app: FastAPI,
+    *,
+    config: Callable[[], Config],
+    cooldowns: Cooldowns,
+    port: int,
+    reload: Callable[[], Config] | None,
+    apply: Callable[[Config], Awaitable[None]],
+) -> None:
+    lock = asyncio.Lock()
+    origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
+    def own_request(request: Request) -> bool:
+        """True unless a browser says this request came from another web page."""
+        if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+            return False
+        return request.headers.get("origin", next(iter(origins))) in origins
+
+    async def changes(request: Request) -> tuple[dict[str, Any] | None, Response | None]:
+        """The JSON body of a request that changes something, or the reason it is refused."""
+        if reload is None:
+            return None, _problem(501, "This gateway was not started in a way that allows it.")
+        if not own_request(request):
+            return None, _problem(403, "This can only be done from the dashboard itself.")
+        media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if media_type != "application/json":
+            return None, _problem(415, "Send the request as application/json.")
+        try:
+            body = await request.json()
+        except ValueError:
+            return None, _problem(400, "The request body is not valid JSON.")
+        if not isinstance(body, dict):
+            return None, _problem(400, "The request body must be a JSON object.")
+        return body, None
+
+    async def reload_now() -> Config:
+        assert reload is not None
+        async with lock:
+            new = await asyncio.to_thread(reload)
+            cooldowns.reset()
+            await apply(new)
+            return new
+
+    # ---------------------------------------------------------------- what the page shows
+
+    def models_in_use() -> dict[str, list[dict[str, Any]]]:
+        current, ledger = config(), app.state.ledger
+        found: dict[str, list[dict[str, Any]]] = {}
+        for alias, targets in current.models.items():
+            entries = []
+            for target in targets:
+                plain = Target(provider=target.provider, model=target.model)
+                resting = cooldowns.remaining(plain)
+                waiting = ledger.wait_seconds(plain)
+                state = "resting" if resting else "quota_used" if waiting else "ready"
+                entries.append(
+                    {"target": str(target), "state": state, "seconds": resting or waiting}
+                )
+            found[alias] = entries
+        return found
+
+    def quota() -> list[dict[str, Any]]:
+        ledger = app.state.ledger
+        found = []
+        for rule in ledger.rules():
+            used = ledger.used(rule)
+            found.append(
+                {
+                    "scope": rule.scope,
+                    "name": rule.name,
+                    "tokens": rule.counts_tokens,
+                    "used": used,
+                    "limit": rule.limit,
+                    "left": max(rule.limit - used, 0),
+                }
+            )
+        return found
+
+    def providers() -> list[dict[str, Any]]:
+        current = config()
+        known = catalog.load().providers
+        found = []
+        for name, entry in sorted(known.items(), key=lambda item: item[1].order):
+            targets = [t for ts in current.models.values() for t in ts if t.provider == name]
+            notes = [n.split(": ", 1)[1] for n in current.notes if n.startswith(f"{name}: ")]
+            found.append(
+                {
+                    "name": name,
+                    "local": entry.local,
+                    "signup": entry.signup,
+                    "key_variable": entry.key_env,
+                    "key_source": settings.source(entry.key_env) if entry.key_env else None,
+                    "key_hint": settings.hint(entry.key_env) if entry.key_env else None,
+                    "in_use": name in current.providers,
+                    "models": sorted({t.model for t in targets}),
+                    "note": notes[0] if notes else None,
+                    "editable": reload is not None and bool(entry.key_env),
+                }
+            )
+        # Providers named in the user's own config file are shown, but not edited here.
+        for name in current.providers:
+            if name not in known:
+                found.append(
+                    {
+                        "name": name,
+                        "local": False,
+                        "signup": "",
+                        "key_variable": current.providers[name].api_key_env,
+                        "key_source": "config file",
+                        "key_hint": None,
+                        "in_use": True,
+                        "models": sorted(
+                            {
+                                t.model
+                                for ts in current.models.values()
+                                for t in ts
+                                if t.provider == name
+                            }
+                        ),
+                        "note": None,
+                        "editable": False,
+                    }
+                )
+        return found
+
+    def engine() -> Engine:
+        return app.state.engine
+
+    @app.get("/dashboard")
+    async def page() -> Response:
+        html = resources.files("llm_relay_kit").joinpath("dashboard.html").read_text("utf-8")
+        return HTMLResponse(html, headers=PAGE_HEADERS)
+
+    @app.get("/dashboard/data")
+    async def data(hours: int = 24) -> Response:
+        # Counters and rests are read here, on the event loop that changes them. Only the
+        # database query goes to a thread.
+        live = {"models": models_in_use(), "quota": quota()}
+        numbers = await asyncio.to_thread(stats.collect, engine(), hours)
+        return _json({**numbers, **live, "providers": providers(), "can_edit": reload is not None})
+
+    # ------------------------------------------------------------------ changing the keys
+
+    def outcome_of(name: str, new: Config) -> dict[str, Any]:
+        status = next(p for p in providers() if p["name"] == name)
+        if new.providers.get(name) is not None and status["models"]:
+            shown = ", ".join(status["models"])
+            message = f"Working. It will use: {shown}"
+        elif status["note"]:
+            message = status["note"]
+        else:
+            message = "Saved, but no model from this provider was chosen."
+        return {"provider": status, "message": message, "working": name in new.providers}
+
+    async def named_provider(body: dict[str, Any]) -> tuple[str, Any] | Response:
+        name = body.get("provider")
+        entry = catalog.load().providers.get(name) if isinstance(name, str) else None
+        if entry is None or not entry.key_env:
+            return _problem(400, "That provider does not take an API key.")
+        return name, entry
+
+    @app.post("/dashboard/keys")
+    async def save_key(request: Request) -> Response:
+        body, refused = await changes(request)
+        if refused is not None:
+            return refused
+        chosen = await named_provider(body or {})
+        if isinstance(chosen, Response):
+            return chosen
+        name, entry = chosen
+        if settings.source(entry.key_env) == "environment":
+            return _problem(
+                409,
+                f"{entry.key_env} is set in your environment, which takes priority. "
+                "Remove it there, or keep using it.",
+            )
+        try:
+            key = settings.check_key((body or {}).get("key"))
+            settings.save(entry.key_env, key)
+        except settings.InvalidKey as exc:
+            return _problem(400, str(exc))
+        except OSError:
+            log.exception("could not save the key for %s", name)
+            return _problem(500, "The key could not be saved to your user folder.")
+        try:
+            new = await reload_now()
+        except Exception as exc:
+            # Only the kind of error is logged: its text could contain something private.
+            log.error("could not reload after saving the key for %s (%s)", name, type(exc).__name__)
+            return _problem(502, "The key was saved, but the providers could not be reloaded.")
+        return _json(outcome_of(name, new))
+
+    @app.post("/dashboard/keys/remove")
+    async def remove_key(request: Request) -> Response:
+        body, refused = await changes(request)
+        if refused is not None:
+            return refused
+        chosen = await named_provider(body or {})
+        if isinstance(chosen, Response):
+            return chosen
+        name, entry = chosen
+        if settings.source(entry.key_env) == "environment":
+            return _problem(409, f"{entry.key_env} is set in your environment, not saved here.")
+        try:
+            settings.remove(entry.key_env)
+        except OSError:
+            log.exception("could not remove the key for %s", name)
+            return _problem(500, "The key could not be removed from your user folder.")
+        try:
+            new = await reload_now()
+        except Exception as exc:
+            log.error(
+                "could not reload after removing the key for %s (%s)", name, type(exc).__name__
+            )
+            return _problem(502, "The key was removed, but the providers could not be reloaded.")
+        return _json(
+            {
+                "provider": next(p for p in providers() if p["name"] == name),
+                "message": "Key removed.",
+                "working": name in new.providers,
+            }
+        )
+
+    @app.post("/dashboard/refresh")
+    async def refresh(request: Request) -> Response:
+        """Ask every provider again which models it offers."""
+        _, refused = await changes(request)
+        if refused is not None:
+            return refused
+        try:
+            await reload_now()
+        except Exception as exc:
+            log.error("could not reload the providers (%s)", type(exc).__name__)
+            return _problem(502, "The providers could not be reloaded.")
+        return _json({"providers": providers(), "models": models_in_use()})

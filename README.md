@@ -46,7 +46,7 @@ pip install -e .
 llm-relay-kit setup        # shows where to get free keys, and how to set up your agent
 ```
 
-1. Get a free key from any one of the providers `setup` lists ([NVIDIA NIM](https://build.nvidia.com), [OpenRouter](https://openrouter.ai/keys), [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys)) and set it in your terminal, for example `export NVIDIA_API_KEY=...` (PowerShell: `$env:NVIDIA_API_KEY = "..."`). More keys means more free quota.
+1. Get a free key from any one of the providers `setup` lists ([NVIDIA NIM](https://build.nvidia.com), [OpenRouter](https://openrouter.ai/keys), [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys)) and set it in your terminal, for example `export NVIDIA_API_KEY=...` (PowerShell: `$env:NVIDIA_API_KEY = "..."`). More keys means more free quota. Or skip this step and paste the key into the dashboard once the gateway is running (step 2).
 2. Start it. There is no config file to write:
 
    ```bash
@@ -65,6 +65,20 @@ llm-relay-kit setup        # shows where to get free keys, and how to set up you
 4. Give it a small task. `llm-relay-kit show` says which model answered, and `llm-relay-kit quota` says what is left today.
 
 Before a long task, run `llm-relay-kit check --tools`. It sends each model one small request and tells you which are broken, out of quota or unable to call tools. It uses one request of each model's quota.
+
+## Dashboard
+
+Open `http://127.0.0.1:4141/dashboard` while the gateway runs. It has two pages:
+
+- **Usage**: requests, how many were answered, how often it had to use a fallback, tokens, the free quota left per provider, requests over time, which model answered, what went wrong, and the latest requests with every model that was tried. It refreshes every few seconds. You can enter what a paid model costs per million tokens to see an estimate of what the traffic would have cost; the prices stay in your browser.
+- **Setup**: paste a free API key for any provider, and it is used straight away, with no restart. It also shows the exact settings to copy into Cline, Kilo Code and Claude Code. Starting the gateway with no key at all is fine: it starts anyway and points you here.
+
+How keys are handled:
+
+- A key you paste is saved in `keys.json` in `~/.llm-relay-kit` (your user folder; on Mac and Linux it is readable only by you). It is used only to talk to that provider. It is not stored anywhere else, and the page only ever shows the last four characters.
+- A key set in your environment always takes priority, and the page says so instead of overwriting it.
+- Everything answers to this computer only. The page loads nothing from the internet, and only requests from the dashboard itself can change a key, so another web page you have open cannot.
+- Usage numbers come from the receipts, which hold no prompts and no answers.
 
 ## It looks after itself
 
