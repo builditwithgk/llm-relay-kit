@@ -428,19 +428,34 @@ function copyRow(label, value) {
   return [h("span", { class: "sub" }, label), h("code", { class: "wrap" }, value), button];
 }
 
+function codeBlock(title, text, help) {
+  const copy = h("button", { type: "button" }, "Copy");
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); copy.textContent = "Copied"; }
+    catch { copy.textContent = "Select and copy"; }
+    setTimeout(() => (copy.textContent = "Copy"), 1500);
+  });
+  return h("div", { style: "margin:12px 0" },
+    h("div", { class: "row" }, h("strong", null, title), h("span", { class: "spacer" }), copy),
+    help ? h("div", { class: "sub" }, help) : null, h("pre", null, text));
+}
+
 function renderAgents(d) {
   const alias = Object.keys(d.models)[0] || "coding";
   const base = location.origin;
-  const settings = JSON.stringify({ env: {
-    ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: "unused", ANTHROPIC_MODEL: alias,
-    CLAUDE_CODE_ATTRIBUTION_HEADER: "0", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "100000" } }, null, 2);
+  const variables = [["ANTHROPIC_BASE_URL", base], ["ANTHROPIC_AUTH_TOKEN", "unused"], ["ANTHROPIC_MODEL", alias],
+    ["CLAUDE_CODE_ATTRIBUTION_HEADER", "0"], ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "100000"]];
+  const powershell = [...variables.map(([k, v]) => `$env:${k} = "${v}"`), "claude"].join("\n");
+  const unix = [...variables.map(([k, v]) => `export ${k}=${v}`), "claude"].join("\n");
+  const file = JSON.stringify({ env: Object.fromEntries(variables) }, null, 2);
   $("#agents").replaceChildren(
     h("p", { class: "sub", style: "margin-top:0" }, "Cline and Kilo Code: choose “OpenAI Compatible” and enter these. Any API key will do."),
     h("div", { class: "kv" }, copyRow("Base URL", `${base}/v1`), copyRow("API key", "unused"), copyRow("Model ID", alias)),
-    h("p", { class: "sub" }, "Claude Code: save this as .claude/settings.local.json in the folder you work in, then run claude there."),
-    h("pre", null, settings), h("button", { type: "button", onclick: async (e) => {
-      try { await navigator.clipboard.writeText(settings); e.target.textContent = "Copied"; } catch { /* ignore */ }
-    } }, "Copy settings"));
+    h("h2", { style: "margin-top:18px" }, "Claude Code"),
+    h("p", { class: "sub", style: "margin:0" }, "Use either option. Option 1 needs nothing saved, but lasts only for that terminal window. Option 2 remembers them for one folder."),
+    codeBlock("Option 1a: environment variables, PowerShell (Windows)", powershell, "Run these in the terminal where you start Claude Code."),
+    codeBlock("Option 1b: environment variables, Mac and Linux", unix, "Run these in the terminal where you start Claude Code."),
+    codeBlock("Option 2: a settings file", file, "Save it as .claude/settings.local.json in the folder you work in, then run claude there. Other folders are not affected."));
 }
 
 function renderSetup(d) {

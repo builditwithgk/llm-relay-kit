@@ -111,6 +111,22 @@ $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000"   # tells Claude Code the real si
 claude
 ```
 
+Those lines only last for that terminal window. To keep them for one folder instead, save the same values as a settings file, `.claude/settings.local.json` in that folder (the dashboard's Setup page has it ready to copy):
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:4141",
+    "ANTHROPIC_AUTH_TOKEN": "unused",
+    "ANTHROPIC_MODEL": "coding",
+    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "100000"
+  }
+}
+```
+
+Claude Code started from any other folder is not affected. (The Claude desktop app does not read either of these; it has its own third-party inference setting, which changes the whole app, so don't use it for a test.)
+
 Switching, quota tracking and receipts work the same as for Cline. Things to know:
 
 - **Free models are much weaker than Claude.** Claude Code will run, but expect it to feel different from Claude Code on Sonnet or Opus. It sends long prompts and relies on tool calls, so some free models will struggle.

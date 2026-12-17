@@ -316,7 +316,9 @@ In Claude Code, set these in the terminal you start it from:
   $env:ANTHROPIC_MODEL = "{alias}"                  export ANTHROPIC_MODEL={alias}
   $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0"      export CLAUDE_CODE_ATTRIBUTION_HEADER=0
   $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000" export CLAUDE_CODE_MAX_CONTEXT_TOKENS=100000
-  Then start it with: claude"""
+  Then start it with: claude
+  (Prefer a file? Save the same values as .claude/settings.local.json in your folder.
+   The dashboard's Setup page shows both ways, ready to copy.)"""
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
