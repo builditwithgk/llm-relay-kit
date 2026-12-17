@@ -129,6 +129,7 @@ footer { color: var(--ink-2); margin-top: 24px; font-size: 12px; }
         <span class="msg" id="refresh-msg" role="status"></span></div>
     </div>
     <div class="grid two" id="providers"></div>
+    <div class="card full"><h2>Port</h2><div id="port"></div></div>
     <div class="card full"><h2>Connect your coding agent</h2><div id="agents"></div></div>
   </section>
 
@@ -141,6 +142,8 @@ footer { color: var(--ink-2); margin-top: 24px; font-size: 12px; }
 const $ = (selector) => document.querySelector(selector);
 const state = { hours: 24, data: null, view: "usage", table: false, timer: null };
 const RANGES = [[1, "1 h"], [6, "6 h"], [24, "24 h"], [168, "7 d"]];
+const API_KEY = "api-key-llm-relay-kit";       // any text works: agents only insist on having one
+const DEFAULT_ALIAS = "coding-with-llm-relay-kit";
 
 // Everything shown is built with textContent, never as HTML: model names come from providers.
 function h(tag, props, ...kids) {
@@ -441,16 +444,16 @@ function codeBlock(title, text, help) {
 }
 
 function renderAgents(d) {
-  const alias = Object.keys(d.models)[0] || "coding";
+  const alias = Object.keys(d.models)[0] || DEFAULT_ALIAS;
   const base = location.origin;
-  const variables = [["ANTHROPIC_BASE_URL", base], ["ANTHROPIC_AUTH_TOKEN", "unused"], ["ANTHROPIC_MODEL", alias],
+  const variables = [["ANTHROPIC_BASE_URL", base], ["ANTHROPIC_AUTH_TOKEN", API_KEY], ["ANTHROPIC_MODEL", alias],
     ["CLAUDE_CODE_ATTRIBUTION_HEADER", "0"], ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "100000"]];
   const powershell = [...variables.map(([k, v]) => `$env:${k} = "${v}"`), "claude"].join("\n");
   const unix = [...variables.map(([k, v]) => `export ${k}=${v}`), "claude"].join("\n");
   const file = JSON.stringify({ env: Object.fromEntries(variables) }, null, 2);
   $("#agents").replaceChildren(
     h("p", { class: "sub", style: "margin-top:0" }, "Cline and Kilo Code: choose “OpenAI Compatible” and enter these. Any API key will do."),
-    h("div", { class: "kv" }, copyRow("Base URL", `${base}/v1`), copyRow("API key", "unused"), copyRow("Model ID", alias)),
+    h("div", { class: "kv" }, copyRow("Base URL", `${base}/v1`), copyRow("API key", API_KEY), copyRow("Model ID", alias)),
     h("h2", { style: "margin-top:18px" }, "Claude Code"),
     h("p", { class: "sub", style: "margin:0" }, "Use either option. Option 1 needs nothing saved, but lasts only for that terminal window. Option 2 remembers them for one folder."),
     codeBlock("Option 1a: environment variables, PowerShell (Windows)", powershell, "Run these in the terminal where you start Claude Code."),
@@ -458,8 +461,37 @@ function renderAgents(d) {
     codeBlock("Option 2: a settings file", file, "Save it as .claude/settings.local.json in the folder you work in, then run claude there. Other folders are not affected."));
 }
 
+const at = (port) => `${location.protocol}//${location.hostname}:${port}`;
+
+function renderPort(d) {
+  const p = d.port;
+  const input = h("input", { type: "number", min: "1024", max: "65535", step: "1", value: String(p.saved || p.running),
+    "aria-label": "Port number" });
+  const msg = h("div", { class: "msg", role: "status" });
+  const save = async (port) => {
+    msg.className = "msg"; msg.textContent = "Saving…";
+    try {
+      const r = await post("/dashboard/port", { port });
+      msg.className = "msg good";
+      msg.textContent = r.restart_needed
+        ? `Saved. Stop the gateway (Ctrl+C in its terminal) and start it again to use port ${r.next}. `
+          + `Then the Base URL in your agent becomes ${at(r.next)}/v1 and this page moves to ${at(r.next)}/dashboard.`
+        : `Saved. The gateway is already using port ${r.next}.`;
+      if (port == null) input.value = String(r.next);
+    } catch (error) { msg.className = "msg err"; msg.textContent = error.message; }
+  };
+  const notes = [`The gateway is running on port ${p.running}. Choose another if this one clashes with something else on your computer. It takes effect the next time you start the gateway.`];
+  if (p.environment) notes.push(`${"LLM_RELAY_KIT_PORT"} is set in your environment (${p.environment}) and takes priority over this choice.`);
+  notes.push("A --port option given when you start the gateway also takes priority.");
+  $("#port").replaceChildren(...notes.map((n) => h("p", { class: "sub", style: "margin:0 0 6px" }, n)),
+    h("div", { class: "row", style: "margin-top:8px" }, h("label", { class: "row" }, "Port", input),
+      h("button", { type: "button", onclick: () => save(input.value) }, "Save port"),
+      h("button", { type: "button", onclick: () => save(null) }, `Use the default (${p.default})`)), msg);
+}
+
 function renderSetup(d) {
   $("#providers").replaceChildren(...d.providers.map((p) => providerCard(p, d.can_edit)));
+  renderPort(d);
   if (!d.can_edit) $("#refresh").disabled = true;
   renderAgents(d);
 }

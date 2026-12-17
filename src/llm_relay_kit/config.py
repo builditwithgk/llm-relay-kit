@@ -20,6 +20,13 @@ from pydantic import (
 DEFAULT_CONFIG_NAME = "llm-relay-kit.yaml"
 DEFAULT_DATABASE_NAME = "llm-relay-kit.db"
 
+#: The model name the automatic setup offers, and what to type as the API key. The key is
+#: never checked: it only has to be something, because every agent insists on one.
+DEFAULT_ALIAS = "coding-with-llm-relay-kit"
+PLACEHOLDER_API_KEY = "api-key-llm-relay-kit"
+#: What the automatic model was called before, so agents set up back then keep working.
+OLD_DEFAULT_ALIAS = "coding"
+
 #: Special ``base_url`` that points at the fake provider built into the gateway.
 DEMO_BASE_URL = "demo"
 
@@ -154,6 +161,8 @@ class Config(BaseModel):
         """The targets to try for the model name a client sent, or None if unknown."""
         if model in self.models:
             return list(self.models[model])
+        if model == OLD_DEFAULT_ALIAS and DEFAULT_ALIAS in self.models:
+            return list(self.models[DEFAULT_ALIAS])
         provider, slash, rest = model.partition("/")
         if slash and rest and provider in self.providers:
             return [Target(provider=provider, model=rest)]

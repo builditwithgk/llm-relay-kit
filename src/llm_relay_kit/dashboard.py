@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from importlib import resources
 from typing import Any
@@ -63,9 +64,11 @@ def add_routes(
             return False
         return request.headers.get("origin", next(iter(origins))) in origins
 
-    async def changes(request: Request) -> tuple[dict[str, Any] | None, Response | None]:
+    async def changes(
+        request: Request, *, needs_reload: bool = True
+    ) -> tuple[dict[str, Any] | None, Response | None]:
         """The JSON body of a request that changes something, or the reason it is refused."""
-        if reload is None:
+        if needs_reload and reload is None:
             return None, _problem(501, "This gateway was not started in a way that allows it.")
         if not own_request(request):
             return None, _problem(403, "This can only be done from the dashboard itself.")
@@ -184,7 +187,46 @@ def add_routes(
         # database query goes to a thread.
         live = {"models": models_in_use(), "quota": quota()}
         numbers = await asyncio.to_thread(stats.collect, engine(), hours)
-        return _json({**numbers, **live, "providers": providers(), "can_edit": reload is not None})
+        chosen = {
+            "running": port,
+            "saved": settings.saved_port(),
+            "default": settings.DEFAULT_PORT,
+            "environment": os.environ.get(settings.PORT_ENV) or None,
+        }
+        return _json(
+            {
+                **numbers,
+                **live,
+                "providers": providers(),
+                "can_edit": reload is not None,
+                "port": chosen,
+            }
+        )
+
+    @app.post("/dashboard/port")
+    async def set_port(request: Request) -> Response:
+        """Choose the port for the next start. The running gateway keeps its port."""
+        body, refused = await changes(request, needs_reload=False)
+        if refused is not None:
+            return refused
+        value = (body or {}).get("port")  # null goes back to the default
+        try:
+            chosen = None if value is None else settings.check_port(value)
+            settings.save_port(chosen)
+        except settings.InvalidPort as exc:
+            return _problem(400, str(exc))
+        except OSError:
+            log.exception("could not save the port")
+            return _problem(500, "The port could not be saved to your user folder.")
+        following = chosen or settings.DEFAULT_PORT
+        return _json(
+            {
+                "saved": chosen,
+                "next": following,
+                "running": port,
+                "restart_needed": following != port,
+            }
+        )
 
     # ------------------------------------------------------------------ changing the keys
 

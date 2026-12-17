@@ -16,9 +16,9 @@ from typing import Any
 import httpx
 
 from .catalog import Catalog, CatalogEntry
-from .config import Config, Limits, Provider, Target
+from .config import DEFAULT_ALIAS, OLD_DEFAULT_ALIAS, Config, Limits, Provider, Target
 
-ALIAS = "coding"
+ALIAS = DEFAULT_ALIAS
 LIST_TIMEOUT_SECONDS = 8.0
 LOCAL_TIMEOUT_SECONDS = 1.5
 #: Coding agents send long prompts, so a model needs room for them.
@@ -165,5 +165,8 @@ async def discover(config: Config, catalog: Catalog, env: Mapping[str, str]) -> 
             limits = Limits(max_request_tokens=int(model.context * 0.9)) if model.context else None
             targets.append(Target(provider=name, model=model.id, limits=limits))
     config.auto_providers[:] = [n for n in config.auto_providers if n in config.providers]
-    if targets and ALIAS not in config.models:
-        config.models[ALIAS] = targets
+    if ALIAS not in config.models:
+        if OLD_DEFAULT_ALIAS in config.models:  # their own choice, from before the rename
+            config.models[ALIAS] = list(config.models[OLD_DEFAULT_ALIAS])
+        elif targets:
+            config.models[ALIAS] = targets

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from test_gateway import free_port
 
 from llm_relay_kit.cli import main
 from llm_relay_kit.config import ConfigError, load_config
@@ -63,5 +64,5 @@ def test_init_never_overwrites(tmp_path):
 
 
 def test_serve_with_a_bad_config_exits_cleanly(tmp_path, capsys):
-    assert main(["serve", "--config", str(tmp_path / "nope.yaml")]) == 1
+    assert main(["serve", "--port", str(free_port()), "--config", str(tmp_path / "nope.yaml")]) == 1
     assert "not found" in capsys.readouterr().err

@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import os
 import re
+import socket
 import sys
 from pathlib import Path
 
@@ -16,12 +17,20 @@ from . import catalog as catalog_module
 from .app import create_app
 from .auto import ALIAS, add_catalog_providers, discover
 from .check import run_check
-from .config import DEFAULT_CONFIG_NAME, DEFAULT_DATABASE_NAME, Config, ConfigError, load_config
+from .config import (
+    DEFAULT_CONFIG_NAME,
+    DEFAULT_DATABASE_NAME,
+    PLACEHOLDER_API_KEY,
+    Config,
+    ConfigError,
+    load_config,
+)
 from .quota import describe_usage
 from .receipts import describe, open_database
 
 HOST = "127.0.0.1"
-DEFAULT_PORT = 4141
+DEFAULT_PORT = settings.DEFAULT_PORT
+PORT_HELP = f"default: {DEFAULT_PORT}, or the port chosen on the dashboard"
 CONFIG_HELP = f"default: {DEFAULT_CONFIG_NAME}, or automatic setup if there is none"
 
 DEMO_CONFIG = """\
@@ -220,13 +229,38 @@ def _print_startup(config: Config, port: int) -> None:
         print(f'In your coding agent use the model name "{ALIAS}" (see: llm-relay-kit setup)')
 
 
+def _port(args: argparse.Namespace) -> int:
+    """--port, else LLM_RELAY_KIT_PORT, else the port saved on the dashboard, else 4141."""
+    try:
+        return settings.choose_port(args.port)
+    except settings.InvalidPort as exc:
+        raise ConfigError(str(exc)) from None
+
+
+def _port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        if os.name != "nt":  # as uvicorn does; on Windows it would let a taken port pass
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((HOST, port))
+        except OSError:
+            return False
+    return True
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     try:
+        port = _port(args)
+        if not _port_is_free(port):
+            raise ConfigError(
+                f"Port {port} is already in use, maybe by another copy of llm-relay-kit. "
+                "Choose another with --port, or set one on the dashboard's Setup page."
+            )
         config = _load(args, discover_models=True, allow_empty=True)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
-    _print_startup(config, args.port)
+    _print_startup(config, port)
     engine = open_database(config.database)
     try:
         usage = describe_usage(config, engine, show_empty=False)
@@ -239,8 +273,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     def reload() -> Config:
         return _load(args, discover_models=True, allow_empty=True)
 
-    app = create_app(config, args.port, reload)
-    uvicorn.run(app, host=HOST, port=args.port, log_level="warning")
+    app = create_app(config, port, reload)
+    uvicorn.run(app, host=HOST, port=port, log_level="warning")
     return 0
 
 
@@ -305,30 +339,43 @@ AGENT_SETTINGS = """\
 In Cline or Kilo Code, open the settings and choose:
   API provider   OpenAI Compatible
   Base URL       http://{host}:{port}/v1
-  API key        anything, for example: unused
+  API key        {key}   (any text works; it is not checked)
   Model ID       {alias}
   (If it asks for a context window size: 128000)
 
-In Claude Code, set these in the terminal you start it from:
-  PowerShell                                     Mac/Linux
-  $env:ANTHROPIC_BASE_URL = "http://{host}:{port}"   export ANTHROPIC_BASE_URL=http://{host}:{port}
-  $env:ANTHROPIC_AUTH_TOKEN = "unused"           export ANTHROPIC_AUTH_TOKEN=unused
-  $env:ANTHROPIC_MODEL = "{alias}"                  export ANTHROPIC_MODEL={alias}
-  $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0"      export CLAUDE_CODE_ATTRIBUTION_HEADER=0
-  $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000" export CLAUDE_CODE_MAX_CONTEXT_TOKENS=100000
-  Then start it with: claude
-  (Prefer a file? Save the same values as .claude/settings.local.json in your folder.
-   The dashboard's Setup page shows both ways, ready to copy.)"""
+In Claude Code, set these in the terminal you start it from, then run: claude
+
+  PowerShell (Windows):
+    $env:ANTHROPIC_BASE_URL = "http://{host}:{port}"
+    $env:ANTHROPIC_AUTH_TOKEN = "{key}"
+    $env:ANTHROPIC_MODEL = "{alias}"
+    $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0"
+    $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000"
+
+  Mac and Linux:
+    export ANTHROPIC_BASE_URL=http://{host}:{port}
+    export ANTHROPIC_AUTH_TOKEN={key}
+    export ANTHROPIC_MODEL={alias}
+    export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+    export CLAUDE_CODE_MAX_CONTEXT_TOKENS=100000
+
+  Prefer a file? Save the same values as .claude/settings.local.json in your folder.
+  The dashboard's Setup page shows both ways, ready to copy."""
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
     settings.apply()  # keys saved from the dashboard count as set
+    try:
+        port = _port(args)
+    except ConfigError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     known = catalog_module.load()
     print("Providers (set the key of any one; more keys means more free quota):\n")
     print(_setup_text(known, os.environ))
     print('\nSet a key in PowerShell with:  $env:NVIDIA_API_KEY = "your-key"')
     print("Mac/Linux:                      export NVIDIA_API_KEY=your-key\n")
-    print(AGENT_SETTINGS.format(host=HOST, port=args.port, alias=ALIAS))
+    print(AGENT_SETTINGS.format(host=HOST, port=port, alias=ALIAS, key=PLACEHOLDER_API_KEY))
     print("\nThen start the gateway with:  llm-relay-kit serve")
     print("To test every model first:     llm-relay-kit check --tools")
     return 0
@@ -365,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
 
     serve = commands.add_parser("serve", help="run the gateway on 127.0.0.1")
     serve.add_argument("--config", default=None, help=CONFIG_HELP)
-    serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    serve.add_argument("--port", type=int, default=None, help=PORT_HELP)
     serve.set_defaults(func=cmd_serve)
 
     show = commands.add_parser("show", help="print the receipt for a request")
@@ -383,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     check.set_defaults(func=cmd_check)
 
     setup = commands.add_parser("setup", help="show which keys to get and how to set up your agent")
-    setup.add_argument("--port", type=int, default=DEFAULT_PORT)
+    setup.add_argument("--port", type=int, default=None, help=PORT_HELP)
     setup.set_defaults(func=cmd_setup)
 
     update = commands.add_parser("update", help="fetch the newest list of free providers")

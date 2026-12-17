@@ -59,12 +59,26 @@ llm-relay-kit setup        # shows where to get free keys, and how to set up you
    |---|---|
    | API provider | OpenAI Compatible |
    | Base URL | `http://127.0.0.1:4141/v1` |
-   | API key | anything, for example `unused` |
-   | Model ID | `coding` |
+   | API key | `api-key-llm-relay-kit` (any text works; it is not checked) |
+   | Model ID | `coding-with-llm-relay-kit` |
 
 4. Give it a small task. `llm-relay-kit show` says which model answered, and `llm-relay-kit quota` says what is left today.
 
 Before a long task, run `llm-relay-kit check --tools`. It sends each model one small request and tells you which are broken, out of quota or unable to call tools. It uses one request of each model's quota.
+
+### Names to type, and the old ones
+
+The automatic model is called `coding-with-llm-relay-kit` and the API key you type in the agent is `api-key-llm-relay-kit`. The key is never checked; agents only insist on having one. If you set an agent up with the earlier name, `coding`, it keeps working: that name is still accepted and means the same model. A `coding` model you wrote yourself in a config file is left as it is.
+
+### Changing the port
+
+The gateway listens on port 4141. If something else on your computer uses it, choose another port (1024 to 65535) in any of these ways. The first one that applies wins:
+
+1. `llm-relay-kit serve --port 5000`
+2. the environment variable `LLM_RELAY_KIT_PORT=5000`
+3. the **Port** box on the dashboard's Setup page, which remembers your choice for next time (it takes effect the next time you start the gateway)
+
+After changing the port, use the new address in your agent: `http://127.0.0.1:5000/v1` for Cline and Kilo Code, `http://127.0.0.1:5000` for Claude Code. `llm-relay-kit setup` and the dashboard's Setup page print the right values for the port in use. If the port is already taken, `serve` says so and exits instead of failing later.
 
 ## Dashboard
 
@@ -104,8 +118,8 @@ llm-relay-kit also speaks Anthropic's Messages API (`/v1/messages`), which is wh
 
 ```powershell
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:4141"
-$env:ANTHROPIC_AUTH_TOKEN = "unused"
-$env:ANTHROPIC_MODEL = "coding"
+$env:ANTHROPIC_AUTH_TOKEN = "api-key-llm-relay-kit"
+$env:ANTHROPIC_MODEL = "coding-with-llm-relay-kit"
 $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0"        # keeps Claude Code's tracking block out of the prompt
 $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000"   # tells Claude Code the real size of the models' memory
 claude
@@ -117,8 +131,8 @@ Those lines only last for that terminal window. To keep them for one folder inst
 {
   "env": {
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:4141",
-    "ANTHROPIC_AUTH_TOKEN": "unused",
-    "ANTHROPIC_MODEL": "coding",
+    "ANTHROPIC_AUTH_TOKEN": "api-key-llm-relay-kit",
+    "ANTHROPIC_MODEL": "coding-with-llm-relay-kit",
     "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
     "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "100000"
   }
@@ -133,7 +147,7 @@ Switching, quota tracking and receipts work the same as for Cline. Things to kno
 - **It uses quota quickly.** Every turn carries the whole conversation, plus tool definitions. Providers with small free limits (Groq's token limit, for example) are skipped automatically when a request is too big for them.
 - **A conversation that is too long for every model** is reported in the words Claude Code recognises, so it shortens the conversation and tries again.
 - **Left out on purpose:** thinking settings, prompt-caching markers, and tools that Anthropic runs for itself (such as web search). Tools Claude Code runs on your machine work as usual.
-- Any model name starting with `claude` is treated as `coding`, so Claude Code's background requests go to the same place even if you don't set every model variable.
+- Any model name starting with `claude` is treated as `coding-with-llm-relay-kit`, so Claude Code's background requests go to the same place even if you don't set every model variable.
 
 ### Changing the automatic choice
 
@@ -188,7 +202,7 @@ Then point any OpenAI client at it:
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:4141/v1", api_key="unused")
+client = OpenAI(base_url="http://127.0.0.1:4141/v1", api_key="api-key-llm-relay-kit")
 client.chat.completions.create(model="smart", messages=[{"role": "user", "content": "hello"}])
 ```
 
