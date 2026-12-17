@@ -133,7 +133,6 @@ models:
     # Tried in this order. Agents send 10,000+ tokens per request, so models with room
     # for that come first. A model too small for a request is skipped automatically.
     - {provider: nvidia, model: "nvidia/nemotron-3-ultra-550b-a55b"}
-    - {provider: nvidia, model: "z-ai/glm-5.3-flash"}
     - {provider: openrouter, model: "z-ai/glm-5.3:free"}
     - {provider: openrouter, model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
     - provider: gemini

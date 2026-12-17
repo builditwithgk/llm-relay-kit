@@ -7,7 +7,12 @@ from test_agents import Script, setup
 from test_gateway import free_port, running
 
 from llm_relay_kit.cli import main
-from llm_relay_kit.router import MAX_RETRY_AFTER_SECONDS, is_context_overflow, retry_after_seconds
+from llm_relay_kit.router import (
+    MAX_RETRY_AFTER_SECONDS,
+    is_context_overflow,
+    is_tool_misfire,
+    retry_after_seconds,
+)
 
 # ----------------------------------------------------------- context too long
 
@@ -50,6 +55,32 @@ def test_a_plain_400_is_still_returned_to_the_agent(tmp_path):
         response = s.ask()
         assert s.second.calls == []
     assert response.status_code == 400
+
+
+# --------------------------------------------------- a model wrote a broken tool call
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Failed to parse tool call arguments as JSON",
+        '{"error": {"code": "tool_use_failed"}}',
+        "Failed to call a function",
+    ],
+)
+def test_a_broken_tool_call_is_recognised(text):
+    assert is_tool_misfire(400, text.encode())
+    assert not is_tool_misfire(401, text.encode())
+    assert not is_tool_misfire(400, b"invalid tool schema")
+
+
+def test_a_broken_tool_call_goes_to_another_model(tmp_path):
+    with setup(tmp_path, cooldown=300) as s:
+        s.first.status = 400
+        s.first.error_text = "Failed to parse tool call arguments as JSON"
+        assert s.ask("task A").headers["x-relay-served-by"] == "second/m"
+        s.first.status = 200
+        assert s.ask("task B").headers["x-relay-served-by"] == "first/m"
 
 
 # ----------------------------------------------------------------- Retry-After

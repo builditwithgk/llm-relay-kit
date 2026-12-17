@@ -97,6 +97,14 @@ _CONTEXT_PHRASES = (
     "reduce the length",
 )
 
+#: Phrases providers use when the model itself wrote a broken tool call. That says
+#: something about this model on this attempt, so another model may do better.
+_TOOL_MISFIRE_PHRASES = (
+    "tool_use_failed",
+    "failed to parse tool call",
+    "failed to call a function",
+)
+
 #: The longest we will honour a provider's own "try again in" time.
 MAX_RETRY_AFTER_SECONDS = 3600
 
@@ -107,6 +115,14 @@ def is_context_overflow(status: int, body: bytes) -> bool:
         return False
     text = body[:4096].decode("utf-8", errors="ignore").lower()
     return any(phrase in text for phrase in _CONTEXT_PHRASES)
+
+
+def is_tool_misfire(status: int, body: bytes) -> bool:
+    """A 400 saying the model produced a tool call that could not be read."""
+    if status != 400:
+        return False
+    text = body[:4096].decode("utf-8", errors="ignore").lower()
+    return any(phrase in text for phrase in _TOOL_MISFIRE_PHRASES)
 
 
 def retry_after_seconds(headers: Mapping[str, str]) -> float | None:
@@ -271,10 +287,12 @@ async def route(
             cooldowns.clear(target)
             break
         if outcome.startswith("http_"):
-            too_long = is_context_overflow(result.status, result.body)
-            if not (too_long or is_retryable(result.status)):
+            about_this_attempt = is_context_overflow(result.status, result.body) or is_tool_misfire(
+                result.status, result.body
+            )
+            if not (about_this_attempt or is_retryable(result.status)):
                 break  # the request itself is wrong; it will not get better somewhere else
-            if too_long or result.status == 413:
-                continue  # too big for this one says nothing about the next request
+            if about_this_attempt or result.status == 413:
+                continue  # says nothing about this model's next request: no cooldown
         cooldowns.start(target, retry_after_seconds(getattr(result, "headers", {})))
     return result, attempts
