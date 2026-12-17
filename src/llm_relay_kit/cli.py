@@ -89,6 +89,7 @@ FREE_CONFIG = """\
 #   Groq        https://console.groq.com/keys         -> GROQ_API_KEY
 #   Gemini      https://aistudio.google.com/apikey    -> GEMINI_API_KEY
 #   OpenRouter  https://openrouter.ai/keys            -> OPENROUTER_API_KEY
+#   NVIDIA NIM  https://build.nvidia.com              -> NVIDIA_API_KEY (may ask for a phone number)
 #
 # The models and limits below are a starting point from December 2026. Providers change
 # both without notice: check your provider's console and edit them to match.
@@ -109,6 +110,12 @@ providers:
     limits:                       # shared by all free models on the account
       requests_per_minute: 20
       requests_per_day: 50
+  nvidia:
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    skip_if_no_key: true
+    limits:                       # about 40 a minute, no daily cap published
+      requests_per_minute: 40
   # ollama:                       # a local model as the last resort
   #   base_url: http://localhost:11434/v1
   #   timeout_seconds: 180
@@ -125,6 +132,8 @@ models:
   coding:                         # this is the model name you give your coding agent
     # Tried in this order. Agents send 10,000+ tokens per request, so models with room
     # for that come first. A model too small for a request is skipped automatically.
+    - {provider: nvidia, model: "nvidia/nemotron-3-ultra-550b-a55b"}
+    - {provider: nvidia, model: "z-ai/glm-5.3-flash"}
     - {provider: openrouter, model: "z-ai/glm-5.3:free"}
     - {provider: openrouter, model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
     - provider: gemini

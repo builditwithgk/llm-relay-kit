@@ -188,7 +188,7 @@ def test_free_setup_works_with_just_one_key(free_config):
     loaded = load_config(free_config, env={"GROQ_API_KEY": "x"})
     assert list(loaded.providers) == ["groq"]
     assert [t.provider for t in loaded.models["coding"]] == ["groq"]
-    assert set(loaded.skipped) == {"gemini", "openrouter"}
+    assert set(loaded.skipped) == {"gemini", "openrouter", "nvidia"}
 
 
 def test_free_setup_with_no_keys_says_which_to_set(free_config):

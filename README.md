@@ -39,7 +39,7 @@ Attempts
 
 ## Use it with Cline or Kilo Code
 
-1. Get a free key from [OpenRouter](https://openrouter.ai/keys). Gemini and Groq keys can be added too.
+1. Get a free key from [OpenRouter](https://openrouter.ai/keys) or [NVIDIA NIM](https://build.nvidia.com). Gemini and Groq keys can be added too.
 2. Create the config and start the gateway:
 
    ```bash
@@ -71,7 +71,7 @@ A single task can take dozens of requests, so a free daily quota can be gone in 
 
 ## Stack free quotas
 
-`init --free` writes a config for OpenRouter, Gemini and Groq. Set the keys you have; providers without a key are skipped. Each provider or model can have limits:
+`init --free` writes a config for NVIDIA NIM, OpenRouter, Gemini and Groq. Set the keys you have; providers without a key are skipped. Each provider or model can have limits:
 
 ```yaml
 limits:
