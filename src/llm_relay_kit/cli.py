@@ -128,7 +128,7 @@ models:
     - {provider: openrouter, model: "z-ai/glm-5.3:free"}
     - {provider: openrouter, model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
     - provider: gemini
-      model: gemini-2.5-flash
+      model: gemini-3.8-flash
       limits:                     # Google shows your real limits in AI Studio
         requests_per_minute: 5
         requests_per_day: 100
