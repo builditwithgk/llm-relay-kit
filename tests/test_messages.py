@@ -7,6 +7,7 @@ by the same code that Claude Code is built on.
 from __future__ import annotations
 
 import json
+import time
 
 import anthropic
 import httpx
@@ -632,7 +633,10 @@ def test_the_receipt_shows_who_answered(tmp_path):
             model="claude-opus-4-8", max_tokens=10, messages=[{"role": "user", "content": "hi"}]
         )
         engine = open_database(s.database)
-        text = describe(engine, None)
+        for _ in range(100):  # receipts are written in the background
+            if (text := describe(engine, None)) is not None:
+                break
+            time.sleep(0.05)
         engine.dispose()
     assert "claude-opus-4-8" in text and "second/m" in text and "http_500" in text
 
