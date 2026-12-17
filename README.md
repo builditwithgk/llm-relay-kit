@@ -70,7 +70,7 @@ Before a long task, run `llm-relay-kit check --tools`. It sends each model one s
 
 Open `http://127.0.0.1:4141/dashboard` while the gateway runs. It has two pages:
 
-- **Usage**: requests, how many were answered, how often it had to use a fallback, tokens, the free quota left per provider, requests over time, which model answered, what went wrong, and the latest requests with every model that was tried. It refreshes every few seconds. You can enter what a paid model costs per million tokens to see an estimate of what the traffic would have cost; the prices stay in your browser.
+- **Usage**: requests, how many were answered, how often it had to use a fallback, tokens, the free quota left per provider, requests over time, which model answered, what went wrong, and the latest requests with every model that was tried. It refreshes every few seconds. A collapsed cost estimate is there for people who pay an API by the token: enter the paid model's price per million input and output tokens to see what the traffic would have cost (the prices stay in your browser). If you are on a flat monthly plan, ignore it.
 - **Setup**: paste a free API key for any provider, and it is used straight away, with no restart. It also shows the exact settings to copy into Cline, Kilo Code and Claude Code. Starting the gateway with no key at all is fine: it starts anyway and points you here.
 
 How keys are handled:

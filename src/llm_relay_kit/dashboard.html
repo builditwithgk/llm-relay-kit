@@ -62,6 +62,7 @@ tr:last-child td { border-bottom: 0; }
 .wrap { overflow-wrap: anywhere; }
 .bars .line { display: grid; grid-template-columns: minmax(120px, 40%) 1fr auto; gap: 4px 10px; align-items: center; margin: 6px 0; }
 .empty { color: var(--ink-2); padding: 12px 0; }
+summary { cursor: pointer; }
 svg text { fill: var(--ink-2); font-size: 11px; }
 #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 6px 9px;
   border-radius: 6px; font-size: 12px; display: none; z-index: 10; max-width: 260px; }
@@ -111,7 +112,10 @@ footer { color: var(--ink-2); margin-top: 24px; font-size: 12px; }
       <div class="card"><h2>What went wrong</h2><div id="problems"></div></div>
     </div>
     <div class="card full"><h2>Recent requests</h2><div id="recent"></div></div>
-    <div class="card full"><h2>Cost estimate: what you would have paid</h2><div id="saving"></div></div>
+    <details class="card full" id="cost">
+      <summary><strong>Cost estimate</strong> <span class="sub">only if you pay per token</span></summary>
+      <div id="saving" style="margin-top:10px"></div>
+    </details>
   </section>
 
   <section id="setup" hidden>
@@ -336,12 +340,12 @@ function renderRecent(d) {
       h("td", { class: "num" }, secs(r.ms)))))));
 }
 
-function renderSaving(d) {
+function renderSaving() {
   const read = (key) => Number(localStorage.getItem(key) || "");
   const out = h("p", { class: "msg", style: "margin:10px 0 0" });
   const fill = () => {
     const pin = read("llmrk.in"), pout = read("llmrk.out");
-    const { input_tokens: tin, output_tokens: tout } = d.totals;
+    const { input_tokens: tin, output_tokens: tout } = state.data.totals;
     const cost = (tin * pin + tout * pout) / 1e6;
     out.textContent = pin || pout
       ? `Estimated cost: about $${cost.toFixed(2)} for the ${num(tin)} input and ${num(tout)} output tokens in this period. `
@@ -351,10 +355,12 @@ function renderSaving(d) {
   const field = (key, label) => h("label", { style: "display:grid;gap:4px" }, h("span", null, label),
     h("input", { type: "number", min: "0", step: "any", placeholder: "e.g. 1.50", value: localStorage.getItem(key) || "",
       oninput: (e) => { localStorage.setItem(key, e.target.value); fill(); } }));
+  state.refreshCost = fill;
   fill();
   $("#saving").replaceChildren(
     h("p", { class: "sub", style: "margin-top:0" },
-      "If you used a paid model instead of the free ones, what would these requests have cost? Type what that model charges, in dollars, per 1 million tokens. You will find both prices on the provider's pricing page. They stay in this browser only."),
+      "Skip this if you use a flat monthly plan (such as a Claude subscription): plans are not billed per token, so there is nothing to compare. "
+      + "This is for people who pay an API by the token. If you used such a paid model instead of the free ones, what would these requests have cost? Type what that model charges, in dollars, per 1 million tokens. You will find both prices on the provider's pricing page. They stay in this browser only."),
     h("p", { class: "sub" }, "Input tokens are what you send to the model: your prompts, files and tool results. Output tokens are what the model writes back."),
     h("div", { class: "row" }, field("llmrk.in", "Input tokens cost ($ per 1 million)"),
       field("llmrk.out", "Output tokens cost ($ per 1 million)")), out);
@@ -448,7 +454,8 @@ function renderSetup(d) {
 function render(d) {
   renderTiles(d); renderNow(d); renderQuota(d); renderChart(d);
   renderModels(d); renderProblems(d); renderRecent(d);
-  if (!$("#saving").firstChild) renderSaving(d);
+  if (!$("#saving").firstChild) renderSaving();
+  state.refreshCost();
   if (state.view === "setup") renderSetup(d);
 }
 
