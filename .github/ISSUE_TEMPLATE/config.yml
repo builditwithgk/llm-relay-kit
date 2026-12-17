@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/builditwithgk/llm-relay-kit/discussions
+    about: For how-to questions, ideas and showing what you built.
+  - name: Security problem
+    url: https://github.com/builditwithgk/llm-relay-kit/security/advisories/new
+    about: Please report security problems privately here, not as a public issue.

@@ -1,0 +1,29 @@
+name: A provider or model broke
+description: A free model stopped working, was renamed or retired, or a limit is wrong.
+labels: ["provider"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Free providers change often, so this is the most useful report you can send. **Never paste an API key.**
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and model
+      placeholder: "for example: gemini / gemini-3.8-flash"
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of `llm-relay-kit check --tools`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you expect, and what happened?
+      description: "If a limit is wrong, link the provider's page that shows the right number."
+    validations:
+      required: true

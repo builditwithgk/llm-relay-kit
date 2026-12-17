@@ -1,8 +1,10 @@
 # llm-relay-kit
 
+[![CI](https://github.com/builditwithgk/llm-relay-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/builditwithgk/llm-relay-kit/actions/workflows/ci.yml) [MIT licence](LICENSE) · Python 3.12+ · runs on Windows, macOS and Linux
+
 Keep coding when your free quota runs out. Point your coding agent at llm-relay-kit and it switches between your free models automatically: when one hits its limit or fails, the next one answers. It runs on your machine, as one process with one SQLite file.
 
-> **Work in progress.** Automatic setup, switching, free-quota tracking, tool calls, receipts and an Anthropic-compatible endpoint for Claude Code are built. Cline and Kilo Code have both been tried end to end against OpenRouter's free models. Claude Code has been tried end to end too, on NVIDIA's free nemotron-3-ultra (one small file-creation task). The dashboard and masking are not built yet. It is not on PyPI yet.
+> **Early release (0.1.0).** Automatic setup, switching, free-quota tracking, tool calls, receipts, a local dashboard and an Anthropic-compatible endpoint for Claude Code are built. Cline, Kilo Code and Claude Code have each been tried end to end on real free models (NVIDIA, OpenRouter). Longer tasks, and Gemini and Groq as the first choice, have had less testing. Masking of secrets in prompts is planned and not built. Install it from a clone for now; it is not on PyPI yet.
 
 ## Try the switching without an API key
 
@@ -230,14 +232,17 @@ Every response has an `X-Request-Id` header. `llm-relay-kit show <id>` prints th
 
 - Listens on `127.0.0.1` only. There is no client authentication yet, so don't expose it.
 - One process. Cooldowns and which task is on which model are held in memory and reset on restart.
+- Free models are weaker than paid ones, free quotas are small (one agent task can use dozens of requests), and some free tiers use prompts for training. See [SECURITY.md](SECURITY.md) for what is and isn't stored.
 
-## Develop
+## Develop and contribute
 
 ```bash
 pip install -e ".[dev]"
 ruff check .
 pytest
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The most useful thing you can send is a report that a free model or limit changed: open the "A provider or model broke" issue and paste `llm-relay-kit check --tools`.
 
 ## License
 

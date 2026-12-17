@@ -1,0 +1,17 @@
+name: Feature request
+description: An idea that helps a coding agent keep working on free tokens.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "The project has one goal: a coding agent keeps working on free tokens. Ideas that serve it are welcome; others will likely wait."
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you running into?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to happen?

@@ -1,0 +1,36 @@
+name: Bug report
+description: Something in llm-relay-kit itself doesn't work.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never paste an API key.** Everything `llm-relay-kit` prints is safe to share."
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which coding agent or client?
+      options: ["Cline", "Kilo Code", "Claude Code", "Another OpenAI-compatible client", "Just curl or the dashboard"]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: "llm-relay-kit 0.1.0, Windows 11, Python 3.12"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: show
+    attributes:
+      label: Output of `llm-relay-kit show` for the request that went wrong
+      render: text
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
