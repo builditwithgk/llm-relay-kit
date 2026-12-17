@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "llm-relay-kit"
 dynamic = ["version"]
-description = "A self-hosted LLM gateway: one OpenAI-compatible endpoint, one process, one SQLite file."
+description = "Keep coding when your free quota runs out: a local gateway that switches Claude Code, Cline and Kilo Code between free LLM providers automatically."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "builditwithgk" }]
-keywords = ["llm", "gateway", "openai", "proxy", "self-hosted"]
+keywords = ["llm", "gateway", "openai", "proxy", "self-hosted", "claude-code", "cline", "kilo-code", "free-tier", "failover"]
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",

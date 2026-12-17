@@ -4,14 +4,14 @@
 
 Keep coding when your free quota runs out. Point your coding agent at llm-relay-kit and it switches between your free models automatically: when one hits its limit or fails, the next one answers. It runs on your machine, as one process with one SQLite file.
 
-> **Early release (0.1.0).** Automatic setup, switching, free-quota tracking, tool calls, receipts, a local dashboard and an Anthropic-compatible endpoint for Claude Code are built. Cline, Kilo Code and Claude Code have each been tried end to end on real free models (NVIDIA, OpenRouter). Longer tasks, and Gemini and Groq as the first choice, have had less testing. Masking of secrets in prompts is planned and not built. Install it from a clone for now; it is not on PyPI yet.
+> **Early release (0.1.0).** Automatic setup, switching, free-quota tracking, tool calls, receipts, a local dashboard and an Anthropic-compatible endpoint for Claude Code are built. Cline, Kilo Code and Claude Code have each been tried end to end on real free models (NVIDIA, OpenRouter). Longer tasks, and Gemini and Groq as the first choice, have had less testing. Masking of secrets in prompts is planned and not built. Install it with `pip install llm-relay-kit`.
 
 ## Try the switching without an API key
 
-From a clone of this repo:
+You need Python 3.12 or newer.
 
 ```bash
-pip install -e .
+pip install llm-relay-kit
 llm-relay-kit init --demo
 llm-relay-kit serve
 ```
@@ -41,10 +41,10 @@ Attempts
 
 ## Quick start: a coding agent on free quotas
 
-You need Python 3.12 or newer. From a clone of this repo:
+You need Python 3.12 or newer.
 
 ```bash
-pip install -e .
+pip install llm-relay-kit
 llm-relay-kit setup        # shows where to get free keys, and how to set up your agent
 ```
 
