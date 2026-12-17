@@ -1,0 +1,60 @@
+{
+  "version": "2026-12-17",
+  "providers": {
+    "nvidia": {
+      "order": 1,
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "key_env": "NVIDIA_API_KEY",
+      "signup": "https://build.nvidia.com",
+      "limits": {"requests_per_minute": 40},
+      "prefer": ["nemotron-3-ultra", "kimi", "glm", "minimax"],
+      "fallback": ["nvidia/nemotron-3-ultra-550b-a55b"],
+      "take": 1
+    },
+    "openrouter": {
+      "order": 2,
+      "base_url": "https://openrouter.ai/api/v1",
+      "key_env": "OPENROUTER_API_KEY",
+      "signup": "https://openrouter.ai/keys",
+      "limits": {"requests_per_minute": 20, "requests_per_day": 50},
+      "free_only": true,
+      "prefer": ["nemotron-3-ultra", "glm", "kimi", "qwen3-coder", "gpt-oss-120b", "deepseek"],
+      "fallback": ["nvidia/nemotron-3-ultra-550b-a55b:free"],
+      "take": 2
+    },
+    "gemini": {
+      "order": 3,
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "key_env": "GEMINI_API_KEY",
+      "signup": "https://aistudio.google.com/apikey",
+      "limits": {"requests_per_minute": 5, "requests_per_day": 100},
+      "prefer": ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"],
+      "fallback": ["gemini-3.8-flash"],
+      "take": 1
+    },
+    "groq": {
+      "order": 4,
+      "base_url": "https://api.groq.com/openai/v1",
+      "key_env": "GROQ_API_KEY",
+      "signup": "https://console.groq.com/keys",
+      "limits": {
+        "requests_per_minute": 30,
+        "requests_per_day": 1000,
+        "tokens_per_minute": 8000,
+        "tokens_per_day": 200000
+      },
+      "prefer": ["gpt-oss-120b", "gpt-oss-20b"],
+      "fallback": ["openai/gpt-oss-120b"],
+      "take": 1
+    },
+    "ollama": {
+      "order": 90,
+      "base_url": "http://localhost:11434/v1",
+      "key_env": null,
+      "local": true,
+      "timeout_seconds": 180,
+      "prefer": ["coder", "qwen", "llama"],
+      "take": 1
+    }
+  }
+}

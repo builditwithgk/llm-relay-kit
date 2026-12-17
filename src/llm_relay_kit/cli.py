@@ -1,22 +1,28 @@
-"""Command line: ``llm-relay-kit init``, ``serve``, ``show``, ``quota`` and ``check``."""
+"""Command line: init, serve, show, quota, check, setup and update."""
 
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
+import re
 import sys
 from pathlib import Path
 
 import uvicorn
 
 from . import __version__
+from . import catalog as catalog_module
 from .app import create_app
+from .auto import ALIAS, add_catalog_providers, discover
 from .check import run_check
-from .config import DEFAULT_CONFIG_NAME, ConfigError, load_config
+from .config import DEFAULT_CONFIG_NAME, DEFAULT_DATABASE_NAME, Config, ConfigError, load_config
 from .quota import describe_usage
 from .receipts import describe, open_database
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 4141
+CONFIG_HELP = f"default: {DEFAULT_CONFIG_NAME}, or automatic setup if there is none"
 
 DEMO_CONFIG = """\
 # llm-relay-kit demo config. Both providers are the fake one built into the gateway,
@@ -83,74 +89,20 @@ cooldown_seconds: 30
 """
 
 
-FREE_CONFIG = """\
-# llm-relay-kit: stack free quotas. Set the key for any one of these and it works;
-# providers whose key is not set are skipped. Get the keys (free) from:
-#   Groq        https://console.groq.com/keys         -> GROQ_API_KEY
-#   Gemini      https://aistudio.google.com/apikey    -> GEMINI_API_KEY
-#   OpenRouter  https://openrouter.ai/keys            -> OPENROUTER_API_KEY
-#   NVIDIA NIM  https://build.nvidia.com              -> NVIDIA_API_KEY (may ask for a phone number)
+AUTO_CONFIG = """\
+# llm-relay-kit: automatic setup. You don't need to edit this file.
 #
-# The models and limits below are a starting point from December 2026. Providers change
-# both without notice: check your provider's console and edit them to match.
+# Set the API key of any free provider you have (see: llm-relay-kit setup), then run:
+#   llm-relay-kit serve
+# Providers and models are chosen for you, from what each provider offers right now.
 # Some free tiers use your prompts for training. Don't send private data through them.
-providers:
-  groq:
-    base_url: https://api.groq.com/openai/v1
-    api_key_env: GROQ_API_KEY
-    skip_if_no_key: true
-  gemini:
-    base_url: https://generativelanguage.googleapis.com/v1beta/openai
-    api_key_env: GEMINI_API_KEY
-    skip_if_no_key: true
-  openrouter:
-    base_url: https://openrouter.ai/api/v1
-    api_key_env: OPENROUTER_API_KEY
-    skip_if_no_key: true
-    limits:                       # shared by all free models on the account
-      requests_per_minute: 20
-      requests_per_day: 50
-  nvidia:
-    base_url: https://integrate.api.nvidia.com/v1
-    api_key_env: NVIDIA_API_KEY
-    skip_if_no_key: true
-    limits:                       # about 40 a minute, no daily cap published
-      requests_per_minute: 40
-  # ollama:                       # a local model as the last resort
-  #   base_url: http://localhost:11434/v1
-  #   timeout_seconds: 180
-  # modal:                        # your own model on Modal, paid from the monthly credit
-  #   base_url: https://YOUR-ENDPOINT.modal.run/v1
-  #   headers_env:                # if the endpoint uses Modal proxy auth tokens
-  #     Modal-Key: MODAL_KEY
-  #     Modal-Secret: MODAL_SECRET
-  #   timeout_seconds: 180        # a cold start can take a while
-  #   limits:
-  #     requests_per_day: 200     # also set a spending limit in Modal itself
+auto: true
 
-models:
-  coding:                         # this is the model name you give your coding agent
-    # Tried in this order. Agents send 10,000+ tokens per request, so models with room
-    # for that come first. A model too small for a request is skipped automatically.
-    - {provider: nvidia, model: "nvidia/nemotron-3-ultra-550b-a55b"}
-    - {provider: openrouter, model: "z-ai/glm-5.3:free"}
-    - {provider: openrouter, model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
-    - provider: gemini
-      model: gemini-3.8-flash
-      limits:                     # Google shows your real limits in AI Studio
-        requests_per_minute: 5
-        requests_per_day: 100
-    - provider: groq              # fast, but only takes small requests on the free tier
-      model: openai/gpt-oss-120b
-      limits:
-        requests_per_minute: 30
-        requests_per_day: 1000
-        tokens_per_minute: 8000
-        tokens_per_day: 200000
-    # - {provider: ollama, model: qwen3-coder}
-    # - {provider: modal, model: your-model}
-
-cooldown_seconds: 30
+# Optional. Anything you write here replaces the automatic choice.
+# models:
+#   coding:
+#     - {provider: nvidia, model: nvidia/nemotron-3-ultra-550b-a55b}
+# cooldown_seconds: 30
 """
 
 
@@ -158,26 +110,112 @@ def cmd_init(args: argparse.Namespace) -> int:
     path = Path(args.config)
     try:
         with path.open("x", encoding="utf-8") as file:
-            file.write(DEMO_CONFIG if args.demo else FREE_CONFIG if args.free else STARTER_CONFIG)
+            file.write(DEMO_CONFIG if args.demo else AUTO_CONFIG if args.free else STARTER_CONFIG)
     except FileExistsError:
         print(f"{path} already exists. Nothing was changed.", file=sys.stderr)
         return 1
     print(f"Wrote {path}")
-    if not args.demo:
-        print("Set your providers and key variables in that file first.")
-    print("Start the gateway with: llm-relay-kit serve")
+    if args.free:
+        print("Nothing to edit. Set your API keys (see: llm-relay-kit setup), then run:")
+    elif not args.demo:
+        print("Set your providers and key variables in that file first, then run:")
+    else:
+        print("Start the gateway with:")
+    print(
+        "  llm-relay-kit serve"
+        + ("" if args.config == DEFAULT_CONFIG_NAME else f" --config {args.config}")
+    )
     return 0
+
+
+def _setup_text(catalog, env) -> str:
+    lines = []
+    for name, entry in sorted(catalog.providers.items(), key=lambda item: item[1].order):
+        if entry.local:
+            lines.append(f"  {name:<11} local   runs on your computer, if Ollama is running")
+        elif env.get(entry.key_env or ""):
+            lines.append(f"  {name:<11} ready   {entry.key_env} is set")
+        else:
+            lines.append(
+                f"  {name:<11} no key  free key: {entry.signup}   then set {entry.key_env}"
+            )
+    return "\n".join(lines)
+
+
+def _no_keys_error(catalog, env) -> ConfigError:
+    return ConfigError(
+        "No API keys found. llm-relay-kit uses free providers: get a free key from any one "
+        "of these and set it in your terminal.\n\n"
+        + _setup_text(catalog, env)
+        + '\n\nPowerShell:  $env:NVIDIA_API_KEY = "your-key"\n'
+        "Mac/Linux:   export NVIDIA_API_KEY=your-key\n\n"
+        "Then run this again."
+    )
+
+
+def _wants_updates(path: Path, explicit: bool) -> bool:
+    if not path.exists():
+        return True
+    try:
+        return bool(re.search(r"^auto:\s*true", path.read_text(encoding="utf-8"), re.M))
+    except OSError:
+        return False
+
+
+def _load(args: argparse.Namespace, env=None, *, discover_models: bool) -> Config:
+    """The config file, or, with no file, an automatic setup from the keys that are set."""
+    env = os.environ if env is None else env
+    explicit = args.config is not None
+    path = Path(args.config or DEFAULT_CONFIG_NAME)
+    if discover_models and _wants_updates(path, explicit) and (version := catalog_module.refresh()):
+        print(f"Updated the list of free providers ({version}).")
+    if not explicit and not path.exists():
+        config = Config(auto=True, database=str(catalog_module.home() / DEFAULT_DATABASE_NAME))
+        known = catalog_module.load()
+        add_catalog_providers(config, known, env)
+        if not config.providers:
+            raise _no_keys_error(known, env)
+    else:
+        config = load_config(path, env)
+    if discover_models and config.auto_providers:
+        Path(config.database).parent.mkdir(parents=True, exist_ok=True)
+        asyncio.run(discover(config, catalog_module.load(), env))
+        if not config.providers:
+            if not config.notes:  # nothing was tried: no keys, and no local server
+                raise _no_keys_error(catalog_module.load(), env)
+            reasons = "\n".join(config.notes)
+            if config.skipped:
+                reasons += "\n\nYou can add more free providers:\n" + _setup_text(
+                    catalog_module.load(), env
+                )
+            raise ConfigError(reasons)
+    return config
+
+
+def _print_startup(config: Config, port: int) -> None:
+    for note in config.notes:
+        print(f"Note: {note}")
+    if config.auto and config.skipped:
+        names = ", ".join(config.skipped)
+        print(f"No key set for: {names}. Run `llm-relay-kit setup` to see where to get one.")
+    elif config.skipped:
+        for name, variables in config.skipped.items():
+            print(f"Skipping {name}: {', '.join(variables)} is not set")
+    print(f"llm-relay-kit {__version__}: OpenAI base URL is http://{HOST}:{port}/v1")
+    if config.auto and ALIAS in config.models:
+        print(f'Order tried for the model "{ALIAS}":')
+        for number, target in enumerate(config.models[ALIAS], 1):
+            print(f"  {number}. {target}")
+        print(f'In your coding agent use the model name "{ALIAS}" (see: llm-relay-kit setup)')
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
     try:
-        config = load_config(Path(args.config))
+        config = _load(args, discover_models=True)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
-    for name, variables in config.skipped.items():
-        print(f"Skipping {name}: {', '.join(variables)} is not set")
-    print(f"llm-relay-kit {__version__}: OpenAI base URL is http://{HOST}:{args.port}/v1")
+    _print_startup(config, args.port)
     engine = open_database(config.database)
     try:
         usage = describe_usage(config, engine, show_empty=False)
@@ -193,7 +231,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def cmd_show(args: argparse.Namespace) -> int:
     try:
         # Reading receipts needs no provider keys, so don't insist on them.
-        config = load_config(Path(args.config), env=_AnyEnv())
+        config = _load(args, _AnyEnv(), discover_models=False)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -215,10 +253,11 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 def cmd_quota(args: argparse.Namespace) -> int:
     try:
-        config = load_config(Path(args.config), env=_AnyEnv())
+        config = _load(args, _AnyEnv(), discover_models=False)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
+    Path(config.database).parent.mkdir(parents=True, exist_ok=True)
     engine = open_database(config.database)
     try:
         print(describe_usage(config, engine))
@@ -229,10 +268,12 @@ def cmd_quota(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     try:
-        config = load_config(Path(args.config))
+        config = _load(args, discover_models=True)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
+    for note in config.notes:
+        print(f"Note: {note}")
     for name, variables in config.skipped.items():
         print(f"Skipping {name}: {', '.join(variables)} is not set")
     engine = open_database(config.database)
@@ -242,6 +283,37 @@ def cmd_check(args: argparse.Namespace) -> int:
         engine.dispose()
     print(text)
     return 0 if all_ok else 1
+
+
+AGENT_SETTINGS = """\
+In Cline or Kilo Code, open the settings and choose:
+  API provider   OpenAI Compatible
+  Base URL       http://{host}:{port}/v1
+  API key        anything, for example: unused
+  Model ID       {alias}
+  (If it asks for a context window size: 128000)"""
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    known = catalog_module.load()
+    print("Providers (set the key of any one; more keys means more free quota):\n")
+    print(_setup_text(known, os.environ))
+    print('\nSet a key in PowerShell with:  $env:NVIDIA_API_KEY = "your-key"')
+    print("Mac/Linux:                      export NVIDIA_API_KEY=your-key\n")
+    print(AGENT_SETTINGS.format(host=HOST, port=args.port, alias=ALIAS))
+    print("\nThen start the gateway with:  llm-relay-kit serve")
+    print("To test every model first:     llm-relay-kit check --tools")
+    return 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    before = catalog_module.load().version
+    version = catalog_module.refresh()
+    if version:
+        print(f"Updated the list of free providers: {before} -> {version}")
+    else:
+        print(f"The list of free providers is up to date ({before}).")
+    return 0
 
 
 class _AnyEnv(dict):
@@ -264,23 +336,30 @@ def main(argv: list[str] | None = None) -> int:
     init.set_defaults(func=cmd_init)
 
     serve = commands.add_parser("serve", help="run the gateway on 127.0.0.1")
-    serve.add_argument("--config", default=DEFAULT_CONFIG_NAME)
+    serve.add_argument("--config", default=None, help=CONFIG_HELP)
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     serve.set_defaults(func=cmd_serve)
 
     show = commands.add_parser("show", help="print the receipt for a request")
     show.add_argument("request_id", nargs="?", help="default: the most recent request")
-    show.add_argument("--config", default=DEFAULT_CONFIG_NAME)
+    show.add_argument("--config", default=None, help=CONFIG_HELP)
     show.set_defaults(func=cmd_show)
 
     quota = commands.add_parser("quota", help="show how much of each limit is used")
-    quota.add_argument("--config", default=DEFAULT_CONFIG_NAME)
+    quota.add_argument("--config", default=None, help=CONFIG_HELP)
     quota.set_defaults(func=cmd_quota)
 
     check = commands.add_parser("check", help="send each model one small request")
     check.add_argument("--tools", action="store_true", help="also test that it can call a tool")
-    check.add_argument("--config", default=DEFAULT_CONFIG_NAME)
+    check.add_argument("--config", default=None, help=CONFIG_HELP)
     check.set_defaults(func=cmd_check)
+
+    setup = commands.add_parser("setup", help="show which keys to get and how to set up your agent")
+    setup.add_argument("--port", type=int, default=DEFAULT_PORT)
+    setup.set_defaults(func=cmd_setup)
+
+    update = commands.add_parser("update", help="fetch the newest list of free providers")
+    update.set_defaults(func=cmd_update)
 
     args = parser.parse_args(argv)
     return args.func(args)

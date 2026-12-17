@@ -93,7 +93,9 @@ class Price(BaseModel):
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    providers: dict[str, Provider] = Field(min_length=1)
+    providers: dict[str, Provider] = {}
+    #: Work out providers and models from the API keys that are set. See auto.py.
+    auto: bool = False
     models: dict[str, list[Target]] = {}
     prices: dict[str, Price] = {}
     cooldown_seconds: float = Field(default=30, ge=0)
@@ -102,6 +104,9 @@ class Config(BaseModel):
     database: str = DEFAULT_DATABASE_NAME
     #: Providers left out because their keys are not set. Filled in by load_config.
     skipped: dict[str, list[str]] = Field(default={}, exclude=True)
+    #: Providers that were added automatically, and things the user should be told about.
+    auto_providers: list[str] = Field(default=[], exclude=True)
+    notes: list[str] = Field(default=[], exclude=True)
 
     @model_validator(mode="before")
     @classmethod
@@ -113,6 +118,8 @@ class Config(BaseModel):
 
     @model_validator(mode="after")
     def _check_references(self) -> Config:
+        if not self.providers and not self.auto:
+            raise ValueError("providers: list at least one provider, or set auto: true")
         for name in self.providers:
             if not name or "/" in name:
                 raise ValueError(f"provider name {name!r} must be non-empty and contain no '/'")
@@ -120,7 +127,7 @@ class Config(BaseModel):
             if not targets:
                 raise ValueError(f"model alias {alias!r} needs at least one target")
             for target in targets:
-                if target.provider not in self.providers:
+                if target.provider not in self.providers and not self.auto:
                     raise ValueError(
                         f"model alias {alias!r} uses provider {target.provider!r}, "
                         "which is not listed under providers"
@@ -183,6 +190,10 @@ def load_config(path: Path, env: Mapping[str, str] = os.environ) -> Config:
             )
         del config.providers[name]
         config.skipped[name] = variables
+    if config.auto:
+        from . import auto, catalog  # imported here: both modules import this one
+
+        auto.add_catalog_providers(config, catalog.load(), env)
     if not config.providers:
         wanted = ", ".join(v for variables in config.skipped.values() for v in variables)
         raise ConfigError(f"No provider in {path} has its key set. Set at least one of: {wanted}")

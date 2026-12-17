@@ -47,6 +47,9 @@ class Script:
     error_text: str = "scripted"
     headers: dict[str, str] = field(default_factory=dict)
     calls_tools: bool = False
+    ok_headers: dict[str, str] = field(default_factory=dict)
+    models: list[dict[str, Any]] = field(default_factory=list)
+    models_status: int = 200
     calls: list[dict[str, Any]] = field(default_factory=list)
     arguments: str = json.dumps(
         {"path": "calc.py", "content": "def add(a, b):\n    return a + b\n"}
@@ -54,6 +57,12 @@ class Script:
 
     def app(self) -> FastAPI:
         app = FastAPI()
+
+        @app.get("/v1/models")
+        async def listing():
+            if self.models_status != 200:
+                return JSONResponse({"error": {"message": "no"}}, status_code=self.models_status)
+            return {"object": "list", "data": self.models}
 
         @app.post("/v1/chat/completions")
         async def chat(request: Request):
@@ -66,36 +75,41 @@ class Script:
                     headers=self.headers,
                 )
             if body.get("stream"):
-                return StreamingResponse(self._events(body), media_type="text/event-stream")
-            return {
-                "id": "x",
-                "object": "chat.completion",
-                "created": 0,
-                "model": body["model"],
-                "choices": [
-                    {
-                        "index": 0,
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": self.name}
-                        | (
-                            {
-                                "tool_calls": [
-                                    {
-                                        "id": "c1",
-                                        "type": "function",
-                                        "function": {
-                                            "name": "write_file",
-                                            "arguments": self.arguments,
-                                        },
-                                    }
-                                ]
-                            }
-                            if self.calls_tools and body.get("tools")
-                            else {}
-                        ),
-                    }
-                ],
-            }
+                return StreamingResponse(
+                    self._events(body), media_type="text/event-stream", headers=self.ok_headers
+                )
+            return JSONResponse(
+                headers=self.ok_headers,
+                content={
+                    "id": "x",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": body["model"],
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": self.name}
+                            | (
+                                {
+                                    "tool_calls": [
+                                        {
+                                            "id": "c1",
+                                            "type": "function",
+                                            "function": {
+                                                "name": "write_file",
+                                                "arguments": self.arguments,
+                                            },
+                                        }
+                                    ]
+                                }
+                                if self.calls_tools and body.get("tools")
+                                else {}
+                            ),
+                        }
+                    ],
+                },
+            )  # JSONResponse
 
         return app
 

@@ -2,11 +2,11 @@
 
 Keep coding when your free quota runs out. Point your coding agent at llm-relay-kit and it switches between your free models automatically: when one hits its limit or fails, the next one answers. It runs on your machine, as one process with one SQLite file.
 
-> **Work in progress.** Switching, free-quota tracking, tool calls and receipts are built and tested against simulated providers. Cline and Kilo Code have both been tried end to end against OpenRouter's free models. Claude Code support, the dashboard and masking are not built yet. It is not on PyPI yet.
+> **Work in progress.** Automatic setup, switching, free-quota tracking, tool calls and receipts are built. Cline and Kilo Code have both been tried end to end against OpenRouter's free models. Claude Code support, the dashboard and masking are not built yet. It is not on PyPI yet.
 
-## Try it without an API key
+## Try the switching without an API key
 
-You need Python 3.12 or newer. From a clone of this repo:
+From a clone of this repo:
 
 ```bash
 pip install -e .
@@ -37,14 +37,19 @@ Attempts
 
 (Output shortened.) The demo config has five models to try: `healthy`, `primary-down`, `primary-slow`, `all-down` and `free-tier` (3 requests a minute, then the backup takes over).
 
-## Use it with Cline or Kilo Code
+## Quick start: a coding agent on free quotas
 
-1. Get a free key from [OpenRouter](https://openrouter.ai/keys) or [NVIDIA NIM](https://build.nvidia.com). Gemini and Groq keys can be added too.
-2. Create the config and start the gateway:
+You need Python 3.12 or newer. From a clone of this repo:
+
+```bash
+pip install -e .
+llm-relay-kit setup        # shows where to get free keys, and how to set up your agent
+```
+
+1. Get a free key from any one of the providers `setup` lists ([NVIDIA NIM](https://build.nvidia.com), [OpenRouter](https://openrouter.ai/keys), [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys)) and set it in your terminal, for example `export NVIDIA_API_KEY=...` (PowerShell: `$env:NVIDIA_API_KEY = "..."`). More keys means more free quota.
+2. Start it. There is no config file to write:
 
    ```bash
-   llm-relay-kit init --free
-   export OPENROUTER_API_KEY=...     # PowerShell: $env:OPENROUTER_API_KEY = "..."
    llm-relay-kit serve
    ```
 
@@ -57,21 +62,35 @@ Attempts
    | API key | anything, for example `unused` |
    | Model ID | `coding` |
 
-4. Give it a small task. To see which model answered, run `llm-relay-kit show`. To see what is left today, run `llm-relay-kit quota`.
+4. Give it a small task. `llm-relay-kit show` says which model answered, and `llm-relay-kit quota` says what is left today.
 
-Before a long task, run `llm-relay-kit check --tools`. It sends each model one small request and tells you which are broken, renamed, out of quota or unable to call tools. It uses one request of each model's quota.
+Before a long task, run `llm-relay-kit check --tools`. It sends each model one small request and tells you which are broken, out of quota or unable to call tools. It uses one request of each model's quota.
+
+## It looks after itself
+
+Free tiers change every few weeks. You should not have to keep up with them.
+
+- **Models come from the providers' own lists.** At start-up it asks each provider what it offers now and picks models that suit coding. A retired or renamed model is replaced without you editing anything.
+- **The list of providers and usual limits updates itself.** A copy ships with the package. A newer one is fetched from this project's repository when there is one (about 3 seconds at most, nothing is sent). `llm-relay-kit update` does it on demand, and `LLM_RELAY_KIT_NO_UPDATE=1` turns it off.
+- **A model that stops working is left alone.** If a provider says a model no longer exists, it is skipped for 6 hours. A refused key or missing credit, for an hour. A model that keeps failing rests longer each time (up to an hour), and returns on its own when it works again. Each of these prints a one-line warning saying why.
+- **Limits are learned from the providers' answers.** If a provider says in its rate-limit headers that quota is used up, that model is left alone until the reset time it gives. (This follows the common `x-ratelimit-*` headers. It has not been checked against every provider.)
+- **A local Ollama server is used as a last resort** if it is running.
 
 What it does for an agent:
 
-- **Switches** to the next model on a rate limit, an outage, a bad key or a removed model.
+- **Switches** to the next model on a rate limit, an outage, a bad key, a removed model, or a broken tool call.
 - **Skips models that are too small** for the request, before calling them.
 - **Keeps a task on one model.** After a switch, the task stays with the new model for as long as it keeps answering (`sticky_minutes`, default 30).
 
-A single task can take dozens of requests, so a free daily quota can be gone in one or two tasks. Free models are also weaker than paid ones.
+A single task can take dozens of requests, so a free daily quota can be gone in one or two tasks. Free models are also weaker than paid ones, and some free tiers use your prompts for training. Don't send private code through them.
 
-## Stack free quotas
+### Changing the automatic choice
 
-`init --free` writes a config for NVIDIA NIM, OpenRouter, Gemini and Groq. Set the keys you have; providers without a key are skipped. Each provider or model can have limits:
+You rarely need to. If you do, run `llm-relay-kit init --free`. It writes a short `llm-relay-kit.yaml` containing `auto: true`. Add a `models:` section to it, and what you write replaces the automatic choice for that model name. Any provider you list there is used as well as the automatic ones.
+
+## Limits and quota
+
+Each provider or model can have limits, either in your own config or from the built-in list:
 
 ```yaml
 limits:
@@ -87,12 +106,11 @@ limits:
 - "Per day" is the last 24 hours. Counts are saved and survive a restart.
 - Requests count when sent, even if they fail. Request sizes are estimated. If a provider doesn't report usage, the estimate is counted.
 - `llm-relay-kit quota` shows what you have used and what is left. `llm-relay-kit serve` prints the same when it starts.
+- The built-in limits are cautious guesses from public pages. Providers change them without notice.
 
-The limits in the generated file are a starting point. Providers change them without notice, so check your provider's console. Some free tiers use your prompts for training.
+## Use any providers, with your own config
 
-## Use any providers
-
-Run `llm-relay-kit init` (in a folder without a config yet) and edit `llm-relay-kit.yaml`:
+Run `llm-relay-kit init` (in a folder without a config yet) and edit `llm-relay-kit.yaml`. With a config file and no `auto: true`, nothing is chosen for you:
 
 ```yaml
 providers:
@@ -129,7 +147,8 @@ A client can also name a target directly, as `groq/llama-3.3-70b-versatile`.
 
 - The next target is tried on a timeout, a connection failure, a 5xx, and on 401, 402, 403, 404, 413 or 429, which usually mean a problem with that key or model. Other 4xx errors, such as an invalid request, are returned at once.
 - For a stream, the next target is tried only if nothing of the answer has arrived yet. Once the first words are on their way, a failure becomes an error event, because switching would splice two models' answers together.
-- A target that fails is skipped for `cooldown_seconds`, or for as long as the provider's `Retry-After` header says (up to an hour). If every target is cooling down, they are all tried anyway.
+- A target that fails is skipped for `cooldown_seconds` (doubling each time it fails again, up to an hour), or for as long as the provider's `Retry-After` header says (up to an hour). If every target is cooling down, they are all tried anyway.
+- A model the provider says does not exist is skipped for 6 hours, and a refused key for an hour. A broken tool call (Groq's `tool_use_failed`, for example) moves to the next model with no cooldown.
 - If a conversation is too long for one model (a 400 saying so), the next, larger model gets it. That model is not put on cooldown, because a shorter task may suit it fine.
 - `timeout_seconds` is per target: for a stream it is the time allowed until the first words arrive.
 

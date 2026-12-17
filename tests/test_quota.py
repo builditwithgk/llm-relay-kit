@@ -11,7 +11,6 @@ import pytest
 from test_gateway import free_port, running
 
 from llm_relay_kit.app import create_app
-from llm_relay_kit.cli import main
 from llm_relay_kit.config import Config, ConfigError, Target, load_config
 from llm_relay_kit.quota import DAY, MINUTE, Ledger
 from llm_relay_kit.receipts import open_database
@@ -174,26 +173,7 @@ def test_reported_tokens_count_against_the_limit(tmp_path):
     assert served == ["primary/fake-echo"] * 2 + ["backup/fake-echo"]
 
 
-# ------------------------------------------------------- free setup and quota command
-
-
-@pytest.fixture
-def free_config(tmp_path):
-    path = tmp_path / "free.yaml"
-    assert main(["init", "--free", "--config", str(path)]) == 0
-    return path
-
-
-def test_free_setup_works_with_just_one_key(free_config):
-    loaded = load_config(free_config, env={"GROQ_API_KEY": "x"})
-    assert list(loaded.providers) == ["groq"]
-    assert [t.provider for t in loaded.models["coding"]] == ["groq"]
-    assert set(loaded.skipped) == {"gemini", "openrouter", "nvidia"}
-
-
-def test_free_setup_with_no_keys_says_which_to_set(free_config):
-    with pytest.raises(ConfigError, match="GROQ_API_KEY"):
-        load_config(free_config, env={})
+# ----------------------------------------------------------- provider headers
 
 
 def test_header_variables_are_required(tmp_path):
@@ -213,15 +193,3 @@ def test_headers_from_the_environment_reach_the_provider(monkeypatch):
     monkeypatch.setenv("MODAL_KEY", "wk-test")
     provider = Provider(base_url="https://x.test/v1", headers_env={"Modal-Key": "MODAL_KEY"})
     assert _client_for(provider, 0).headers["modal-key"] == "wk-test"
-
-
-def test_quota_command(free_config, capsys):
-    loaded = load_config(free_config, env={"GROQ_API_KEY": "x"})
-    engine = open_database(loaded.database)
-    ledger = Ledger(loaded, engine)
-    for _ in range(3):
-        ledger.try_reserve(Target(provider="groq", model="openai/gpt-oss-120b"))
-    engine.dispose()
-    assert main(["quota", "--config", str(free_config)]) == 0
-    out = capsys.readouterr().out
-    assert "groq/openai/gpt-oss-120b" in out and "997 left" in out
