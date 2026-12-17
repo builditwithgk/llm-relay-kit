@@ -2,7 +2,7 @@
 
 Keep coding when your free quota runs out. Point your coding agent at llm-relay-kit and it switches between your free models automatically: when one hits its limit or fails, the next one answers. It runs on your machine, as one process with one SQLite file.
 
-> **Work in progress.** Automatic setup, switching, free-quota tracking, tool calls, receipts and an Anthropic-compatible endpoint for Claude Code are built. Cline and Kilo Code have both been tried end to end against OpenRouter's free models. Claude Code's client has been tried against the built-in demo provider, not yet against real free models. The dashboard and masking are not built yet. It is not on PyPI yet.
+> **Work in progress.** Automatic setup, switching, free-quota tracking, tool calls, receipts and an Anthropic-compatible endpoint for Claude Code are built. Cline and Kilo Code have both been tried end to end against OpenRouter's free models. Claude Code has been tried end to end too, on NVIDIA's free nemotron-3-ultra (one small file-creation task). The dashboard and masking are not built yet. It is not on PyPI yet.
 
 ## Try the switching without an API key
 
