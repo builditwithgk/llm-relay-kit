@@ -12,7 +12,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import __version__, settings
+from . import __version__, custom, settings
 from . import catalog as catalog_module
 from .app import create_app
 from .auto import ALIAS, add_catalog_providers, discover
@@ -20,6 +20,7 @@ from .check import run_check
 from .config import (
     DEFAULT_CONFIG_NAME,
     DEFAULT_DATABASE_NAME,
+    OLD_DEFAULT_ALIAS,
     PLACEHOLDER_API_KEY,
     Config,
     ConfigError,
@@ -190,12 +191,19 @@ def _load(
         config = Config(auto=True, database=str(catalog_module.home() / DEFAULT_DATABASE_NAME))
         known = catalog_module.load()
         add_catalog_providers(config, known, env)
+        custom.add_providers(config, env)
         if not config.providers and not allow_empty:
             raise _no_keys_error(known, env)
     else:
         config = load_config(path, env)
-    if discover_models and config.auto_providers:
+        if config.auto:
+            custom.add_providers(config, env)
+    # A model list the user wrote themselves is theirs: nothing is added to it.
+    own_order = ALIAS in config.models or OLD_DEFAULT_ALIAS in config.models
+    if discover_models and config.auto:
+        # Made even with no provider yet: the gateway still starts and keeps its database here.
         Path(config.database).parent.mkdir(parents=True, exist_ok=True)
+    if discover_models and config.auto_providers:
         asyncio.run(discover(config, catalog_module.load(), env))
         if not config.providers and not allow_empty:
             if not config.notes:  # nothing was tried: no keys, and no local server
@@ -206,6 +214,8 @@ def _load(
                     catalog_module.load(), env
                 )
             raise ConfigError(reasons)
+    if config.auto and not own_order:
+        custom.add_targets(config)
     return config
 
 

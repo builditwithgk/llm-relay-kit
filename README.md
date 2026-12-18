@@ -151,6 +151,12 @@ Switching, quota tracking and receipts work the same as for Cline. Things to kno
 - **Left out on purpose:** thinking settings, prompt-caching markers, and tools that Anthropic runs for itself (such as web search). Tools Claude Code runs on your machine work as usual.
 - Any model name starting with `claude` is treated as `coding-with-llm-relay-kit`, so Claude Code's background requests go to the same place even if you don't set every model variable.
 
+### Adding another provider
+
+NVIDIA, OpenRouter, Gemini and Groq only need a key. For any other service that speaks the OpenAI format (Cerebras, Mistral, a paid API, your own vLLM), open the dashboard's **Setup** page and use **Add another provider**: a name, the API address (usually ending in `/v1`), the key if it has one, and the models (**Fetch model list** shows what it offers). It works straight away, with no file and no restart, and is tried after the built-in providers. Run `llm-relay-kit check --tools` to see whether its models can call tools, which coding agents need.
+
+Know what you are adding: your prompts and that key go to the address you type, and a paid provider will charge you once the free ones are out. Only `https` addresses are accepted, or `http` on your own computer. Remove it on the same page, which also forgets its key.
+
 ### Changing the automatic choice
 
 You rarely need to. If you do, run `llm-relay-kit init --free`. It writes a short `llm-relay-kit.yaml` containing `auto: true`. Add a `models:` section to it, and what you write replaces the automatic choice for that model name. Any provider you list there is used as well as the automatic ones.

@@ -71,10 +71,13 @@ svg text { fill: var(--ink-2); font-size: 11px; }
 .provider { display: grid; gap: 8px; }
 .provider .head { display: flex; gap: 8px 12px; align-items: baseline; flex-wrap: wrap; }
 .provider .name { font-weight: 650; text-transform: capitalize; }
-input[type="password"], input[type="number"] { font: inherit; color: var(--ink); background: var(--page);
+input[type="text"], input[type="password"], input[type="number"] { font: inherit; color: var(--ink); background: var(--page);
   border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; min-width: 0; flex: 1; }
 input[type="number"] { flex: 0 0 150px; }
 .msg { min-height: 1.4em; }
+.field { display: block; margin: 8px 0; } .field input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.picks { max-height: 180px; overflow: auto; border: 1px solid var(--ring); border-radius: 8px; padding: 6px 10px; }
+.picks label { display: block; }
 .msg.err { color: var(--bad); } .msg.good { color: var(--good-ink); }
 code, pre { font: 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; }
 pre { background: var(--page); border: 1px solid var(--ring); border-radius: 8px; padding: 10px; overflow-x: auto; margin: 6px 0; }
@@ -129,6 +132,7 @@ footer { color: var(--ink-2); margin-top: 24px; font-size: 12px; }
         <span class="msg" id="refresh-msg" role="status"></span></div>
     </div>
     <div class="grid two" id="providers"></div>
+    <div class="card full"><h2>Add another provider</h2><div id="add-provider"></div></div>
     <div class="card full"><h2>Port</h2><div id="port"></div></div>
     <div class="card full"><h2>Connect your coding agent</h2><div id="agents"></div></div>
   </section>
@@ -379,6 +383,90 @@ async function post(path, body) {
   return data;
 }
 
+function addedCard(p) {
+  const msg = h("div", { class: "msg", role: "status" });
+  const remove = h("button", { type: "button" }, "Remove");
+  remove.addEventListener("click", async () => {
+    remove.disabled = true; msg.className = "msg"; msg.textContent = "Removing…";
+    try { await post("/dashboard/providers/remove", { name: p.name }); await load(true); }
+    catch (error) { msg.className = "msg err"; msg.textContent = error.message; remove.disabled = false; }
+  });
+  return h("div", { class: "card provider" },
+    h("div", { class: "head" }, h("span", { class: "name" }, p.name),
+      h("span", { class: `chip ${p.in_use ? "ok" : "bad"}` }, p.in_use ? "✓" : "✕", " ", p.in_use ? "Added" : "Not in use")),
+    h("div", { class: "sub wrap" }, `Models: ${p.models.join(", ")}`),
+    h("div", { class: "sub wrap" }, p.base_url),
+    h("div", { class: "sub" }, p.key_hint ? `Key saved here ${p.key_hint}` : "No key"),
+    p.removable ? h("div", { class: "row" }, remove) : null, msg);
+}
+
+function buildAddForm() {
+  const name = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: "for example: cerebras" });
+  const url = h("input", { type: "text", autocomplete: "off", spellcheck: "false",
+    placeholder: "the https address from the provider's docs, usually ending in /v1" });
+  const key = h("input", { type: "password", autocomplete: "off", placeholder: "leave empty if it needs none" });
+  const models = h("input", { type: "text", autocomplete: "off", spellcheck: "false",
+    placeholder: "model names, separated by commas, or use the button below" });
+  const picks = h("div", { class: "picks", hidden: true });
+  const accept = h("input", { type: "checkbox" });
+  const msg = h("div", { class: "msg", role: "status" });
+  const fetchButton = h("button", { type: "button" }, "Fetch model list");
+  const add = h("button", { type: "button" }, "Add provider");
+  const say = (kind, text) => { msg.className = `msg ${kind}`; msg.textContent = text; };
+  const typed = () => models.value.split(",").map((m) => m.trim()).filter(Boolean);
+  const run = async (working, task) => {
+    say("", working); fetchButton.disabled = add.disabled = true;
+    try { await task(); } catch (error) { say("err", error.message); }
+    fetchButton.disabled = add.disabled = false;
+  };
+  fetchButton.addEventListener("click", () => run("Asking the provider…", async () => {
+    const result = await post("/dashboard/providers/models", { base_url: url.value, key: key.value });
+    picks.replaceChildren(...result.models.map((model) => {
+      const box = h("input", { type: "checkbox" });
+      box.checked = typed().includes(model);
+      box.addEventListener("change", () => {
+        const chosen = new Set(typed());
+        box.checked ? chosen.add(model) : chosen.delete(model);
+        models.value = [...chosen].join(", ");
+      });
+      return h("label", null, box, " ", model);
+    }));
+    picks.hidden = false;
+    say("good", `It offers ${result.models.length} models. Tick the ones to use.`);
+  }));
+  add.addEventListener("click", () => run("Adding…", async () => {
+    const result = await post("/dashboard/providers",
+      { name: name.value, base_url: url.value, key: key.value, models: typed(), accept_cost: accept.checked });
+    for (const field of [name, url, key, models]) field.value = "";
+    accept.checked = false; picks.hidden = true;
+    say("good", result.message);
+    await load(true);
+  }));
+  const field = (label, input) => h("label", { class: "field" }, label, input);
+  return [
+    h("p", { class: "sub", style: "margin:0 0 6px" },
+      "Any service that works with the OpenAI format. Your prompts and this key are sent to the address you type, "
+      + "so only enter one you trust. It is tried after the providers above."),
+    field("Name", name), field("API address", url), field("API key", key), field("Models", models),
+    h("div", { class: "row" }, fetchButton), picks,
+    h("label", { class: "row", style: "margin:10px 0" }, accept,
+      "I know this provider may charge me, and it will be used when the others are out."),
+    h("div", { class: "row" }, add), msg,
+  ];
+}
+
+function renderAddForm(d) {
+  const box = $("#add-provider");
+  if (!d.can_add) {
+    box.replaceChildren(h("p", { class: "sub", style: "margin:0" },
+      "You are running with your own config file, so add providers there."));
+    box.dataset.built = "";
+  } else if (box.dataset.built !== "yes") {  // built once, so typing is never wiped
+    box.replaceChildren(...buildAddForm());
+    box.dataset.built = "yes";
+  }
+}
+
 function providerCard(p, canEdit) {
   const status = p.local ? ["", "Local", "used if it is running"]
     : p.in_use ? ["ok", "✓", "Working"]
@@ -490,7 +578,8 @@ function renderPort(d) {
 }
 
 function renderSetup(d) {
-  $("#providers").replaceChildren(...d.providers.map((p) => providerCard(p, d.can_edit)));
+  $("#providers").replaceChildren(...d.providers.map((p) => (p.custom ? addedCard(p) : providerCard(p, d.can_edit))));
+  renderAddForm(d);
   renderPort(d);
   if (!d.can_edit) $("#refresh").disabled = true;
   renderAgents(d);

@@ -18,7 +18,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy import Engine
 
-from . import catalog, settings, stats
+from . import catalog, custom, settings, stats
 from .config import Config, Target
 from .router import Cooldowns
 
@@ -130,7 +130,10 @@ def add_routes(
         current = config()
         known = catalog.load().providers
         found = []
+        added = custom.load()
         for name, entry in sorted(known.items(), key=lambda item: item[1].order):
+            if name in added and name not in current.auto_providers:
+                continue  # shown below as the user's own
             targets = [t for ts in current.models.values() for t in ts if t.provider == name]
             notes = [n.split(": ", 1)[1] for n in current.notes if n.startswith(f"{name}: ")]
             found.append(
@@ -149,7 +152,7 @@ def add_routes(
             )
         # Providers named in the user's own config file are shown, but not edited here.
         for name in current.providers:
-            if name not in known:
+            if name not in known and name not in added:
                 found.append(
                     {
                         "name": name,
@@ -171,6 +174,26 @@ def add_routes(
                         "editable": False,
                     }
                 )
+        for name, own in added.items():
+            if name in current.auto_providers:
+                continue
+            found.append(
+                {
+                    "name": name,
+                    "custom": True,
+                    "local": False,
+                    "signup": "",
+                    "base_url": own.base_url,
+                    "key_variable": None,
+                    "key_source": "added",
+                    "key_hint": settings.hint(own.key_env),
+                    "in_use": name in current.providers,
+                    "models": list(own.models),
+                    "note": None,
+                    "editable": False,
+                    "removable": reload is not None,
+                }
+            )
         return found
 
     def engine() -> Engine:
@@ -199,6 +222,8 @@ def add_routes(
                 **live,
                 "providers": providers(),
                 "can_edit": reload is not None,
+                # Adding a provider only makes sense when the gateway chooses the order.
+                "can_add": reload is not None and config().auto,
                 "port": chosen,
             }
         )
@@ -309,6 +334,75 @@ def add_routes(
                 "working": name in new.providers,
             }
         )
+
+    # ------------------------------------------------------------- providers the user adds
+
+    def typed_address_and_key(body: dict[str, Any]) -> tuple[str, str | None]:
+        base_url = custom.check_url(body.get("base_url"), gateway_port=port)
+        key = body.get("key")
+        return base_url, settings.check_key(key) if key not in (None, "") else None
+
+    @app.post("/dashboard/providers/models")
+    async def provider_models(request: Request) -> Response:
+        """Which models an address offers. Nothing is saved."""
+        body, refused = await changes(request)
+        if refused is not None:
+            return refused
+        try:
+            base_url, key = typed_address_and_key(body or {})
+            return _json({"models": await custom.list_models(base_url, key)})
+        except (custom.Invalid, settings.InvalidKey) as exc:
+            return _problem(400, str(exc))
+
+    @app.post("/dashboard/providers")
+    async def add_provider(request: Request) -> Response:
+        body, refused = await changes(request)
+        if refused is not None:
+            return refused
+        body = body or {}
+        if not config().auto:
+            return _problem(409, "You are using your own config file. Add the provider there.")
+        try:
+            name = custom.check_name(body.get("name"))
+            if name in catalog.load().providers:
+                return _problem(409, f"{name} is built in. Paste its key in its own box above.")
+            if name in config().providers or name in custom.load():
+                return _problem(409, f"There is already a provider called {name}.")
+            base_url, key = typed_address_and_key(body)
+            provider = custom.Custom(name, base_url, custom.check_models(body.get("models")))
+            if body.get("accept_cost") is not True:
+                return _problem(400, "Tick the box to confirm you know this provider may charge.")
+            custom.save(provider, key)
+        except (custom.Invalid, settings.InvalidKey) as exc:
+            return _problem(400, str(exc))
+        except OSError:
+            log.exception("could not save the provider")
+            return _problem(500, "The provider could not be saved to your user folder.")
+        try:
+            await reload_now()
+        except Exception as exc:
+            log.error("could not reload after adding a provider (%s)", type(exc).__name__)
+            return _problem(502, "The provider was saved, but the providers could not be reloaded.")
+        return _json({"message": f"Added {name}. It is tried after the others."})
+
+    @app.post("/dashboard/providers/remove")
+    async def remove_provider(request: Request) -> Response:
+        body, refused = await changes(request)
+        if refused is not None:
+            return refused
+        name = (body or {}).get("name")
+        try:
+            if not isinstance(name, str) or not custom.remove(name):
+                return _problem(404, "You have not added a provider by that name.")
+        except OSError:
+            log.exception("could not remove the provider")
+            return _problem(500, "The provider could not be removed from your user folder.")
+        try:
+            await reload_now()
+        except Exception as exc:
+            log.error("could not reload after removing a provider (%s)", type(exc).__name__)
+            return _problem(502, "The provider was removed, but the reload failed.")
+        return _json({"message": f"Removed {name}."})
 
     @app.post("/dashboard/refresh")
     async def refresh(request: Request) -> Response:

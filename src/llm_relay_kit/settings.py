@@ -4,9 +4,9 @@ The keys live in one file in llm-relay-kit's own folder (``~/.llm-relay-kit/keys
 readable only by you where the system allows it. A key set in the environment always wins:
 it is never replaced from here, and the dashboard says where each key comes from.
 
-Only the keys of providers in the catalog can be saved, and only under the variable name
-the catalog gives. The dashboard never sends a variable name, so it cannot be used to set
-anything else.
+A key is saved only under the variable name the catalog gives, or, for a provider the user
+added, under one built from its name (see ``custom``). The dashboard never sends a variable
+name, so it cannot be used to set anything else.
 """
 
 from __future__ import annotations
