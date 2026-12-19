@@ -130,6 +130,12 @@ def source(name: str, environ: MutableMapping[str, str] | None = None) -> str | 
     return "saved" if name in _injected and name in _read() else "environment"
 
 
+def kept(name: str, environ: MutableMapping[str, str] | None = None) -> bool:
+    """True if the key in use is also in the file, so it will still be there next time."""
+    environ = os.environ if environ is None else environ
+    return bool(environ.get(name)) and _read().get(name) == environ[name]
+
+
 def hint(name: str, environ: MutableMapping[str, str] | None = None) -> str | None:
     """The end of a key, enough to recognise it by. Never more."""
     environ = os.environ if environ is None else environ

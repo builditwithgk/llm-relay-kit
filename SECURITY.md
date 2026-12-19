@@ -14,6 +14,7 @@ What it does to protect you:
 - **The dashboard can't be driven by another web page.** Anything that changes a setting (saving a key, choosing a port) is refused unless it comes from the dashboard page itself, as JSON.
 - **The dashboard loads nothing from the internet** and ships a strict content-security policy.
 - **API keys are never shown back.** The page shows at most the last four characters.
+- **Keeping a key from your terminal is your choice.** The **Keep this key** button copies it into `keys.json` (plain text); it is not copied otherwise.
 - **A provider you add gets your prompts.** The dashboard accepts only `https` addresses (or `http` on your own computer), does not follow redirects when it asks for the model list, and a saved key stays tied to the address it was entered with. Add only services you trust.
 - **Your prompts and the answers are not stored.** The local database (`llm-relay-kit.db`) keeps only the time, the model asked for, which model answered, token counts, timings and the outcome of each attempt. Not the text, and not error messages from providers.
 

@@ -179,7 +179,9 @@ function ago(iso) {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
   return s < 5 ? "just now" : `${span(s)} ago`;
 }
-const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+// Always with the date: even the shortest period can reach back into yesterday.
+const DAY_AND_TIME = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+const clock = (iso) => new Date(iso).toLocaleString([], { ...DAY_AND_TIME, second: "2-digit" });
 
 const OUTCOMES = {
   ok: ["ok", "✓", "answered"],
@@ -272,8 +274,7 @@ function renderChart(d) {
   const box = $("#chart");
   const rows = d.series.map((s, i) => ({ ...s, at: Date.parse(d.since) + i * d.bucket_minutes * 60000 }));
   if (!d.totals.requests) { box.replaceChildren(empty("No requests in this period yet.")); return; }
-  const when = (ms) => new Date(ms).toLocaleString([], d.hours > 24
-    ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  const when = (ms) => new Date(ms).toLocaleString([], DAY_AND_TIME);
   if (state.table) {
     const body = rows.filter((r) => r.ok || r.failed).map((r) => h("tr", null,
       h("td", null, when(r.at)), h("td", { class: "num" }, num(r.ok)), h("td", { class: "num" }, num(r.failed)),
@@ -337,7 +338,7 @@ function renderRecent(d) {
   if (!d.recent.length) { $("#recent").replaceChildren(empty("No requests yet. Point your coding agent at the gateway.")); return; }
   $("#recent").replaceChildren(h("table", null,
     h("thead", null, h("tr", null, h("th", null, "Time"), h("th", null, "Asked for"), h("th", null, "Tried, in order"),
-      h("th", { class: "num" }, "Tokens in / out"), h("th", { class: "num" }, "Time"))),
+      h("th", { class: "num" }, "Tokens in / out"), h("th", { class: "num" }, "Took"))),
     h("tbody", null, d.recent.map((r) => h("tr", null,
       h("td", { title: new Date(r.at).toLocaleString() }, clock(r.at)),
       h("td", null, r.asked, r.stream ? " (stream)" : ""),
@@ -467,6 +468,11 @@ function renderAddForm(d) {
   }
 }
 
+// Limits in a provider's own terms that people should see before sending it code.
+const TERMS = {
+  nvidia: "⚠ NVIDIA's free API is for testing and evaluation only, not production. It may use what you send to improve its products, so no confidential data.",
+};
+
 function providerCard(p, canEdit) {
   const status = p.local ? ["", "Local", "used if it is running"]
     : p.in_use ? ["ok", "✓", "Working"]
@@ -496,6 +502,19 @@ function providerCard(p, canEdit) {
   const source = p.key_source === "environment" ? `Using ${p.key_variable} from your environment ${p.key_hint || ""}`
     : p.key_source === "saved" ? `Key saved here ${p.key_hint || ""}`
     : p.key_source === "config file" ? "Set in your config file" : "";
+  // A key from the terminal is usually gone when the window closes, unless it is kept here.
+  let keeping = null;
+  if (p.key_source === "environment") {
+    if (p.kept) keeping = h("div", { class: "sub" }, "A copy is saved here too, so it will be there next time.");
+    else {
+      const keep = h("button", { type: "button" }, "Keep this key");
+      if (canEdit && p.editable) keep.addEventListener("click", () => act(keep, "/dashboard/keys/keep", { provider: p.name }, "Saving…"));
+      keeping = [
+        h("div", { class: "sub" }, "⚠ Not saved here. If you set it with $env: or export, it is gone when that terminal closes."),
+        canEdit && p.editable ? h("div", { class: "row" }, keep) : null,
+      ];
+    }
+  }
   return h("div", { class: "card provider" },
     h("div", { class: "head" }, h("span", { class: "name" }, p.name),
       h("span", { class: `chip ${status[0]}` }, status[1], " ", status[2]),
@@ -503,7 +522,9 @@ function providerCard(p, canEdit) {
         ? h("a", { href: p.signup, target: "_blank", rel: "noopener noreferrer" }, "Get a free key") : null),
     p.models.length ? h("div", { class: "sub wrap" }, `Models: ${p.models.join(", ")}`) : null,
     p.note ? h("div", { class: "sub" }, p.note) : null,
+    TERMS[p.name] ? h("div", { class: "sub" }, TERMS[p.name]) : null,
     source ? h("div", { class: "sub" }, source) : null,
+    keeping,
     canEdit && p.editable && p.key_source !== "environment" && p.key_source !== "config file"
       ? h("div", { class: "row" }, input, save, p.key_source === "saved" ? remove : null) : null,
     msg);

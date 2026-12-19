@@ -148,6 +148,7 @@ def add_routes(
                     "models": sorted({t.model for t in targets}),
                     "note": notes[0] if notes else None,
                     "editable": reload is not None and bool(entry.key_env),
+                    "kept": bool(entry.key_env) and settings.kept(entry.key_env),
                 }
             )
         # Providers named in the user's own config file are shown, but not edited here.
@@ -303,6 +304,29 @@ def add_routes(
             log.error("could not reload after saving the key for %s (%s)", name, type(exc).__name__)
             return _problem(502, "The key was saved, but the providers could not be reloaded.")
         return _json(outcome_of(name, new))
+
+    @app.post("/dashboard/keys/keep")
+    async def keep_key(request: Request) -> Response:
+        """Save a key that came from the environment, so it outlasts the terminal."""
+        body, refused = await changes(request)
+        if refused is not None:
+            return refused
+        chosen = await named_provider(body or {})
+        if isinstance(chosen, Response):
+            return chosen
+        name, entry = chosen
+        try:
+            # Read here: the page only names the provider, and never sees the key.
+            value = os.environ.get(entry.key_env)
+            if not value:
+                return _problem(404, "There is no key to keep for this provider.")
+            settings.save(entry.key_env, settings.check_key(value))
+        except settings.InvalidKey as exc:
+            return _problem(400, str(exc))
+        except OSError:
+            log.exception("could not save the key for %s", name)
+            return _problem(500, "The key could not be saved to your user folder.")
+        return _json({"message": "Saved. It will be there the next time you start the gateway."})
 
     @app.post("/dashboard/keys/remove")
     async def remove_key(request: Request) -> Response:

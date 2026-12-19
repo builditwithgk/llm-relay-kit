@@ -326,3 +326,36 @@ def test_check_includes_an_added_provider(capsys):
         post(g.url, "/dashboard/providers", form(g))
         assert main(["check"]) == 0
     assert "mine/small-1" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------- keeping a key from a terminal
+
+
+def test_a_key_from_the_terminal_can_be_kept(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
+    with gateway() as g:
+        before = card(g.url, "groq")
+        reply = post(g.url, "/dashboard/keys/keep", {"provider": "groq"})
+        after = card(g.url, "groq")
+    assert before["key_source"] == "environment" and not before["kept"]
+    assert reply.status_code == 200 and KEY not in reply.text
+    assert after["kept"]
+    assert json.loads(settings.path().read_text("utf-8")) == {"GROQ_API_KEY": KEY}
+
+    # A new terminal, with nothing set, still has the key.
+    settings._injected.clear()
+    env: dict[str, str] = {}
+    settings.apply(env)
+    assert env["GROQ_API_KEY"] == KEY
+
+
+def test_only_a_catalog_key_that_exists_can_be_kept(monkeypatch):
+    monkeypatch.setenv("PATH_LIKE_SECRET", KEY)
+    with gateway() as g:
+        none = post(g.url, "/dashboard/keys/keep", {"provider": "groq"})
+        unknown = post(g.url, "/dashboard/keys/keep", {"provider": "PATH_LIKE_SECRET"})
+        foreign = post(
+            g.url, "/dashboard/keys/keep", {"provider": "groq"}, origin="https://evil.example"
+        )
+    assert (none.status_code, unknown.status_code, foreign.status_code) == (404, 400, 403)
+    assert not settings.path().exists()

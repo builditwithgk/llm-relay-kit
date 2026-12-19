@@ -114,6 +114,8 @@ What it does for an agent:
 
 A single task can take dozens of requests, so a free daily quota can be gone in one or two tasks. Free models are also weaker than paid ones, and some free tiers use your prompts for training. Don't send private code through them.
 
+**NVIDIA's free API is for testing and evaluation only, not production.** Its [trial terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) also say what you send may be used to improve NVIDIA products, and forbid confidential or sensitive data. Read each provider's terms before you use its key.
+
 ### Claude Code
 
 llm-relay-kit also speaks Anthropic's Messages API (`/v1/messages`), which is what Claude Code uses. Start the gateway as above, then set these in the terminal you start Claude Code from (PowerShell shown; `llm-relay-kit setup` prints both shells):
