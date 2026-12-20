@@ -16,7 +16,7 @@ body:
     id: version
     attributes:
       label: Version and system
-      placeholder: "llm-relay-kit 0.1.0, Windows 11, Python 3.12"
+      placeholder: "llm-relay-kit 0.1.1, Windows 11, Python 3.12"
     validations:
       required: true
   - type: textarea
