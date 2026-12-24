@@ -161,6 +161,30 @@ def is_tool_misfire(status: int, body: bytes) -> bool:
     return any(phrase in text for phrase in _TOOL_MISFIRE_PHRASES)
 
 
+#: A model's "thinking" text. Agents send it back with the conversation, and some providers
+#: refuse a request that carries it, even when they produced it themselves.
+_REASONING_FIELDS = ("reasoning_content", "reasoning_details", "reasoning")
+
+
+def without_reasoning(status: int, body: bytes, request: Mapping[str, Any]) -> dict | None:
+    """The request minus its reasoning text, if that is what the provider refused.
+
+    Only then: some providers need the text back, so it is never removed up front.
+    """
+    if status not in (400, 422):
+        return None
+    if "reasoning" not in body[:4096].decode("utf-8", errors="ignore").lower():
+        return None
+    messages = request.get("messages")
+    if not isinstance(messages, list):
+        return None
+    cleaned = [
+        {k: v for k, v in m.items() if k not in _REASONING_FIELDS} if isinstance(m, dict) else m
+        for m in messages
+    ]
+    return {**request, "messages": cleaned} if cleaned != messages else None
+
+
 #: Phrases that mean the model itself is gone: retired, renamed or never existed.
 _GONE_PHRASES = (
     "model_not_found",
@@ -378,6 +402,12 @@ async def route(
         started = time.perf_counter()
         outcome, result = await _try(clients[target.provider], target, body, stream)
         attempts.append(Attempt(target, outcome, round((time.perf_counter() - started) * 1000)))
+        if isinstance(result, Failure) and (
+            cleaned := without_reasoning(result.status, result.body, body)
+        ):
+            started = time.perf_counter()
+            outcome, result = await _try(clients[target.provider], target, cleaned, stream)
+            attempts.append(Attempt(target, outcome, round((time.perf_counter() - started) * 1000)))
         if isinstance(result, Answer):
             cooldowns.clear(target)
             if (wait := limit_pause(result.response.headers)) is not None:

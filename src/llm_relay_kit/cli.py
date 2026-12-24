@@ -286,7 +286,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     def reload() -> Config:
         return _load(args, discover_models=True, allow_empty=True)
 
-    app = create_app(config, port, reload)
+    app = create_app(config, port, reload, keep_healthy=True)
     uvicorn.run(app, host=HOST, port=port, log_level="warning")
     return 0
 

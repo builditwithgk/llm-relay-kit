@@ -77,7 +77,8 @@ def test_free_only_falls_back_to_the_biggest_when_nothing_is_preferred():
 
 def test_nothing_on_offer_means_nothing_chosen():
     assert choose_models(entry(prefer=["x"]), []) == []
-    assert choose_models(entry(prefer=["x"]), [ModelInfo("unrelated")]) == []
+    # A name nobody has heard of is still worth testing.
+    assert ids(choose_models(entry(prefer=["x"]), [ModelInfo("unrelated")])) == ["unrelated"]
 
 
 def test_model_lists_are_read_as_providers_send_them():

@@ -12,6 +12,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationError,
     field_validator,
     model_validator,
@@ -116,6 +117,10 @@ class Config(BaseModel):
     #: Providers that were added automatically, and things the user should be told about.
     auto_providers: list[str] = Field(default=[], exclude=True)
     notes: list[str] = Field(default=[], exclude=True)
+    #: Every suitable model each provider offers, and how many to use. See heal.py.
+    _bench: dict[str, tuple[int, list[Target], int]] = PrivateAttr(default_factory=dict)
+    #: True when the automatic model's list was made here, so it may be rebuilt.
+    _managed: bool = PrivateAttr(default=False)
 
     @model_validator(mode="before")
     @classmethod
@@ -151,7 +156,8 @@ class Config(BaseModel):
     def target_limits(self) -> dict[Target, Limits]:
         """Limits per provider/model, gathered from every alias that sets them."""
         found: dict[Target, Limits] = {}
-        for targets in self.models.values():
+        benches = [bench for _, bench, _ in self._bench.values()]
+        for targets in [*benches, *self.models.values()]:
             for target in targets:
                 if target.limits:
                     found[Target(provider=target.provider, model=target.model)] = target.limits

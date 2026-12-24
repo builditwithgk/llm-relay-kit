@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 import os
 import time
 import uuid
@@ -17,13 +19,21 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, anthropic, dashboard, fake_provider
+from . import __version__, anthropic, dashboard, fake_provider, heal
 from .auto import ALIAS
 from .config import DEMO_BASE_URL, Config, Price, Provider, Target
 from .quota import Ledger
 from .receipts import Receipt, ReceiptWriter, open_database
 from .router import Answer, Attempt, Cooldowns, Failure, error_body, is_context_overflow, route
 from .sessions import StickyModels, conversation_key, estimate_tokens
+
+log = logging.getLogger("llm_relay_kit")
+
+#: How often the models in use are looked at, and how often their lists are fetched again.
+CHECK_SECONDS = 1800
+REFRESH_SECONDS = 6 * 3600
+#: Never test again sooner than this, however many requests fail.
+MIN_ROUND_SECONDS = 60
 
 CONNECT_TIMEOUT_SECONDS = 10
 DEMO_PATH = "/_demo/v1"
@@ -94,10 +104,43 @@ def _client_for(provider: Provider, port: int) -> httpx.AsyncClient:
     )
 
 
-def create_app(config: Config, port: int, reload: Callable[[], Config] | None = None) -> FastAPI:
-    """The gateway. ``reload`` builds a fresh Config, so the dashboard can apply a new key."""
+def create_app(
+    config: Config,
+    port: int,
+    reload: Callable[[], Config] | None = None,
+    keep_healthy: bool = False,
+) -> FastAPI:
+    """The gateway. ``reload`` builds a fresh Config, so the dashboard can apply a new key.
+
+    With ``keep_healthy``, models are tested and replaced in the background while it runs.
+    """
     cooldowns = Cooldowns(config.cooldown_seconds)
     sticky = StickyModels(config.sticky_minutes * 60)
+    health = heal.Health() if keep_healthy else None
+    wake = asyncio.Event()
+
+    def learn(attempts: list[Attempt]) -> None:
+        if health is not None and heal.observe(config, attempts, health):
+            wake.set()
+
+    async def keep_models_working(app: FastAPI) -> None:
+        refreshed = time.monotonic()
+        while True:
+            wake.clear()
+            try:
+                if reload is not None and time.monotonic() - refreshed > REFRESH_SECONDS:
+                    refreshed = time.monotonic()
+                    new = await asyncio.to_thread(reload)  # asks what is on offer now
+                    cooldowns.reset()
+                    await apply_config(new)
+                    wake.clear()
+                await heal.maintain(config, app.state.clients, app.state.ledger, health)
+            except Exception as exc:
+                # Only the kind of error: its text could contain something private.
+                log.warning("could not check the models (%s)", type(exc).__name__)
+            await asyncio.sleep(MIN_ROUND_SECONDS)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(wake.wait(), CHECK_SECONDS)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -114,7 +157,16 @@ def create_app(config: Config, port: int, reload: Callable[[], Config] | None = 
                     name: await stack.enter_async_context(_client_for(provider, port))
                     for name, provider in config.providers.items()
                 }
-                yield
+                keeper = (
+                    asyncio.create_task(keep_models_working(app)) if health is not None else None
+                )
+                try:
+                    yield
+                finally:
+                    if keeper is not None:
+                        keeper.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await keeper
         finally:
             for _, old in app.state.retired:
                 await old.aclose()
@@ -151,6 +203,7 @@ def create_app(config: Config, port: int, reload: Callable[[], Config] | None = 
             else:
                 keep.append((since, old))
         app.state.retired = keep
+        wake.set()  # new providers or models: test them
 
     dashboard.add_routes(
         app,
@@ -300,6 +353,7 @@ def create_app(config: Config, port: int, reload: Callable[[], Config] | None = 
             tokens,
             sticky.get(conversation),
         )
+        learn(attempts)
 
         if not isinstance(result, Answer):
             record(request_id, model, stream, started, attempts, "failed", result.status)
@@ -458,6 +512,7 @@ def create_app(config: Config, port: int, reload: Callable[[], Config] | None = 
             tokens,
             sticky.get(conversation),
         )
+        learn(attempts)
         if not isinstance(result, Answer):
             record(request_id, model, stream, started, attempts, "failed", result.status)
             return messages_failure(result, tokens, targets)

@@ -4,7 +4,7 @@
 
 Keep coding when your free quota runs out. Point your coding agent at llm-relay-kit and it switches between your free models automatically: when one hits its limit or fails, the next one answers. It runs on your machine, as one process with one SQLite file.
 
-> **Early release (0.1.1).** Automatic setup, switching, free-quota tracking, tool calls, receipts, a local dashboard (where you can also add your own OpenAI-compatible provider) and an Anthropic-compatible endpoint for Claude Code are built. Cline, Kilo Code and Claude Code have each been tried end to end on real free models (NVIDIA, OpenRouter). Longer tasks, and Gemini and Groq as the first choice, have had less testing. Masking of secrets in prompts is planned and not built. Install it with `pip install llm-relay-kit`.
+> **Early release (0.1.2).** Automatic setup, switching, free-quota tracking, tool calls, receipts, a local dashboard (where you can also add your own OpenAI-compatible provider) and an Anthropic-compatible endpoint for Claude Code are built. Cline, Kilo Code and Claude Code have each been tried end to end on real free models (NVIDIA, OpenRouter). Longer tasks, and Gemini and Groq as the first choice, have had less testing. Masking of secrets in prompts is planned and not built. Install it with `pip install llm-relay-kit`.
 
 ## Try the switching without an API key
 
@@ -100,7 +100,8 @@ How keys are handled:
 
 Free tiers change every few weeks. You should not have to keep up with them.
 
-- **Models come from the providers' own lists.** At start-up it asks each provider what it offers now and picks models that suit coding. A retired or renamed model is replaced without you editing anything.
+- **Models come from the providers' own lists.** At start-up, and every few hours, it asks each provider what it offers now. The names in the package only decide what to try first, so a model it has never heard of can still be used.
+- **Models are tested, not assumed.** While it runs, it sends the models in use a tiny tool-call request. One that fails is replaced by the next that passes, and a model with an unfamiliar name is used only after it passes. What it learns is kept in `health.json`, so a restart does not test everything again. This uses a little of your free quota: at most 12 tests per provider per day.
 - **The list of providers and usual limits updates itself.** A copy ships with the package. A newer one is fetched from this project's repository when there is one (about 3 seconds at most, nothing is sent). `llm-relay-kit update` does it on demand, and `LLM_RELAY_KIT_NO_UPDATE=1` turns it off.
 - **A model that stops working is left alone.** If a provider says a model no longer exists, it is skipped for 6 hours. A refused key or missing credit, for an hour. A model that keeps failing rests longer each time (up to an hour), and returns on its own when it works again. Each of these prints a one-line warning saying why.
 - **Limits are learned from the providers' answers.** If a provider says in its rate-limit headers that quota is used up, that model is left alone until the reset time it gives. (This follows the common `x-ratelimit-*` headers. It has not been checked against every provider.)
@@ -111,6 +112,8 @@ What it does for an agent:
 - **Switches** to the next model on a rate limit, an outage, a bad key, a removed model, or a broken tool call.
 - **Skips models that are too small** for the request, before calling them.
 - **Keeps a task on one model.** After a switch, the task stays with the new model for as long as it keeps answering (`sticky_minutes`, default 30).
+
+Testing and replacing cannot create free quota: if every free model you have access to is down or used up, requests will fail until one returns or you add another provider. Testing may also call a paid model if your key is on a billed account.
 
 A single task can take dozens of requests, so a free daily quota can be gone in one or two tasks. Free models are also weaker than paid ones, and some free tiers use your prompts for training. Don't send private code through them.
 

@@ -17,20 +17,8 @@ from sqlalchemy import Engine
 
 from .app import _client_for
 from .config import DEMO_BASE_URL, Config, Target
+from .heal import PROBE_MAX_TOKENS, TOOL
 from .quota import Ledger
-
-TOOL = {
-    "type": "function",
-    "function": {
-        "name": "write_file",
-        "description": "Write text to a file",
-        "parameters": {
-            "type": "object",
-            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
-            "required": ["path", "content"],
-        },
-    },
-}
 
 
 @dataclass
@@ -74,7 +62,7 @@ async def _check_one(config: Config, ledger: Ledger, target: Target, tools: bool
     body: dict = {
         "model": target.model,
         "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 64,
+        "max_tokens": PROBE_MAX_TOKENS,
     }
     if tools:
         body["tools"] = [TOOL]

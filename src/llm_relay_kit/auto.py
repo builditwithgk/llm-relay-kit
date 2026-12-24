@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 
+from . import heal
 from .catalog import Catalog, CatalogEntry
 from .config import DEFAULT_ALIAS, OLD_DEFAULT_ALIAS, Config, Limits, Provider, Target
 
@@ -23,10 +24,13 @@ LIST_TIMEOUT_SECONDS = 8.0
 LOCAL_TIMEOUT_SECONDS = 1.5
 #: Coding agents send long prompts, so a model needs room for them.
 MIN_CONTEXT_TOKENS = 64_000
+#: The most models kept in reserve for one provider.
+MAX_BENCH = 12
 #: Models that are not for chat or code, or are too specialised to rely on.
 _AVOID = re.compile(
     r"embed|tts|image|audio|speech|whisper|rerank|guard|safety|moderat|transcri|vision|live"
-    r"|(^|[-_/.])vl([-_/.]|$)"
+    r"|pii|reward|ocr|starcoder|detector|video|cosmos"
+    r"|(^|[-_/.])vl([-_/.:]|$)"
 )
 
 
@@ -55,7 +59,16 @@ def add_catalog_providers(config: Config, catalog: Catalog, env: Mapping[str, st
 
 
 def choose_models(entry: CatalogEntry, models: list[ModelInfo]) -> list[ModelInfo]:
-    """The best few models on offer, using the catalog's list of what is worth asking for."""
+    """The best few models on offer."""
+    return rank_models(entry, models)[: entry.take]
+
+
+def rank_models(entry: CatalogEntry, models: list[ModelInfo]) -> list[ModelInfo]:
+    """Every suitable model on offer, best guess first.
+
+    The catalog's names only decide what is tried first: when they go out of date, the other
+    models are still here.
+    """
     usable = [m for m in models if not m.id.startswith("~") and not _AVOID.search(m.id.lower())]
     if entry.free_only:
         usable = [
@@ -75,9 +88,14 @@ def choose_models(entry: CatalogEntry, models: list[ModelInfo]) -> list[ModelInf
         ranked += [m for m in matches[:1] if m not in ranked]
     for matches in by_pattern:
         ranked += [m for m in matches if m not in ranked]
-    if entry.free_only:  # nothing on the list: take the biggest free models there are
-        ranked += sorted((m for m in usable if m not in ranked), key=lambda m: -(m.context or 0))
-    return ranked[: entry.take]
+    others = [
+        m
+        for m in usable
+        if m not in ranked
+        and m.tools is not False
+        and (m.context is None or m.context >= MIN_CONTEXT_TOKENS)
+    ]
+    return ranked + sorted(others, key=lambda m: (-(m.context or 0), m.id))
 
 
 def parse_models(payload: Any) -> list[ModelInfo]:
@@ -143,12 +161,13 @@ async def discover(config: Config, catalog: Catalog, env: Mapping[str, str]) -> 
         await asyncio.gather(*(c.aclose() for c in clients.values()))
 
     targets: list[Target] = []
+    health = heal.Health()
     for listing in results:
         name, entry = listing.name, catalog.providers[listing.name]
         if listing.note:
             config.notes.append(listing.note)
         if listing.models is not None:
-            picked = choose_models(entry, listing.models)
+            picked = rank_models(entry, listing.models)[:MAX_BENCH]
             if not picked:
                 config.notes.append(
                     f"{name}: none of the models it offers look right for coding. "
@@ -161,12 +180,35 @@ async def discover(config: Config, catalog: Catalog, env: Mapping[str, str]) -> 
         if not picked:
             del config.providers[name]
             continue
-        for model in picked:
-            limits = Limits(max_request_tokens=int(model.context * 0.9)) if model.context else None
-            targets.append(Target(provider=name, model=model.id, limits=limits))
+        bench = [
+            Target(
+                provider=name,
+                model=model.id,
+                limits=Limits(max_request_tokens=int(model.context * 0.9))
+                if model.context
+                else None,
+            )
+            for model in picked
+        ]
+        if entry.local:  # testing a local model would load it into memory
+            targets += bench[: entry.take]
+        else:
+            if listing.models is None:  # the catalog's own suggestion is trusted as it is
+                named = len(bench)
+            else:  # rank_models puts these first
+                named = sum(any(p.lower() in t.model.lower() for p in entry.prefer) for t in bench)
+            config._bench[name] = (entry.take, bench, named)
     config.auto_providers[:] = [n for n in config.auto_providers if n in config.providers]
+    own_list = ALIAS in config.models or OLD_DEFAULT_ALIAS in config.models
+    if not own_list and config._bench:
+        config.models[ALIAS] = targets  # the local ones: assemble puts the tested ones first
+        config._managed = True
+        heal.assemble(config, health)
+        if not config.models[ALIAS]:
+            del config.models[ALIAS]
     if ALIAS not in config.models:
         if OLD_DEFAULT_ALIAS in config.models:  # their own choice, from before the rename
             config.models[ALIAS] = list(config.models[OLD_DEFAULT_ALIAS])
         elif targets:
             config.models[ALIAS] = targets
+            config._managed = True
